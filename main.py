@@ -514,7 +514,7 @@ class MergeWindow(Page):
             row.wsuggested)
 
     def onkey(self, key):
-        if key == ':':
+        if key == '.':
             return self.pageparser
         elif key == 'w':
             if self.scroll: self.scroll.scrollUp()
@@ -590,7 +590,7 @@ class Static(Page):
         self.scroll.size = len(self.contents)
         self.scroll.scrollSet()
     def onkey(self, key):
-        if key == ':':
+        if key == '.':
             return self.getparser(self.contents[self.scroll.pos].entry if self.scroll.onScroll() else None)
         elif key == 'w': self.scroll.scrollUp()
         elif key == 's': self.scroll.scrollDown()
@@ -654,7 +654,7 @@ class Logbox(Page):
             i.page.onQuit()
         quit()  # if logger is closed, close whole program
     def onkey(self, key):
-        if key == ':': return self.pageparser
+        if key == '.': return self.pageparser
         elif key == 'w': self.scroll.scrollUp()
         elif key == 's': self.scroll.scrollDown()
         elif key == 'd':
@@ -897,7 +897,7 @@ class Lyrics(Page):
         self.scroll.scrollSet(min(oldpos, self.scroll.size-1))
 
     def onkey(self, key):
-        if key == ':': return self.pageparser
+        if key == '.': return self.pageparser
         elif key == 'w':
             for i in range(len(self.current.lrcs)):
                 self.scroll.scrollUp    ()
@@ -1035,7 +1035,7 @@ class Stats(Page):
         new.setTitle(f"Scan completed successfully.")
 
     def onkey(self, key):
-        if key == ':': return self.pageparser
+        if key == '.': return self.pageparser
         elif key == 'w': self.scroll.scrollUp()
         elif key == 's': self.scroll.scrollDown()
 
@@ -1428,7 +1428,7 @@ class Playlist(Page):
                 await self.sourcelib.clog.bump(log, uuid)
 
     def onkey(self, key):
-        if key == ':': return self.pageparser
+        if key == '.': return self.pageparser
         elif key == 'w': self.scroll.scrollUp()
         elif key == 's': self.scroll.scrollDown()
         elif key == 'd': self.main.runAsync(self.openSelectedAsync())
@@ -1541,7 +1541,7 @@ class LibraryPlaylist(Playlist):  # TODO: beautify caching
         await self.main.newWindow(Playlist(self.main, self.sourcelib)).pushAsync(pe.lib.uuid)
 
     def onkey(self, key):
-        if key == ':': return self.pageparser
+        if key == '.': return self.pageparser
         elif key == 'w': self.scroll.scrollUp()
         elif key == 's': self.scroll.scrollDown()
         elif key == 'd': self.main.runAsync(self.openSelectedAsync())
@@ -1644,7 +1644,7 @@ class Main:
             mainparser = VimLike.Parser(
                 sid = "Vim:Idle",
                 then = self.onkey,
-                rows = ["[:] actions, [wasd] navigation, [W] new tab, [+-v] volume control, [jkm] playback control"]))
+                rows = ["[.] actions, [wasd] navigation, [W] new tab, [+-v] volume control, [jkm] playback control"]))
         screen.beat = self.safeBeat
         screen.onkey = self.safeKey
         return self.vim.widget.withStyle({

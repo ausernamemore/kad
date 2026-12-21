@@ -328,13 +328,10 @@ class MergeWindow(Page):
                 VimLike.Parser.Confirm("are you sure? all discovered mismatches will be ignored until further changes!", then=lambda:
                     self.main.runAsync(self.excludeAsync()))),
             "i": ("inspect this library", lambda:
-                self.main.runAsync(self.inspectAsync()))
+                self.main.runAsync(self.main.newWindow(LibraryPlaylist(self.main, self.lib2))
+                    .refreshAsync(self.main.broadcast(f"inspecting {self.lib2.displayName}..."))))
         })
         self.mergevectors = set()  # contains all approved actions by user
-
-    async def inspectAsync(self):
-        log = self.main.broadcast(f"inspecting {self.lib2.displayName}...")        
-        await self.main.newWindow(LibraryPlaylist(self.main, self.lib2)).refreshAsync(log)
 
     async def mergeVersion(self, getlog, uuid, tracked):
         # Update clog
@@ -547,7 +544,7 @@ class Networking:
                 remote = KadProcessor(main).onto(LibObjRemote(reader, writer, bd=bd))
                 remote.displayName = name
 
-                main.newWindow(MergeWindow(main, remote))
+                main.newWindow(MergeWindow(main, remote))  # TODO: put this newWindow outside async function!
                 await remote.listen()  # note: hangs until connection is lost or error occurs
 
             else:
@@ -739,8 +736,7 @@ class Lyrics(Page):
             '-': ("change key down a semitone", lambda:
                 self.main.runAsync(self.refreshAsync(self.main.broadcast, key=self.current.key-1))),
             'b': ("search for lyrics online (provided by lrclib.net)",
-                VimLike.Parser.String("search query", lambda q:
-                    self.main.runAsync(self.searchLRCAsync(q)))),
+                VimLike.Parser.String("search query", self.searchLRC)),
             'x': ("delete these lyrics",
                 VimLike.Parser.Confirm("confirm removal (this cannot be undone!)", then=lambda:
                     self.main.runAsync(self.removeLRCAsync()))),
@@ -756,12 +752,14 @@ class Lyrics(Page):
         if self.current.lib is None: return  # no song playing
         await self.main.mainlib.fileClear(self.current.lib.kind.flrc)
 
-    async def searchLRCAsync(self, searchterm):
+    def searchLRC(self, searchterm):
         log = self.main.broadcast("(searchLRC) fetching online lyrics...")
         new = self.main.newWindow(Static(self, title="Loading...", getparser=lambda entry:
             VimLike.Parser.Error(["err: no entry selected"]) if entry is None
             else VimLike.Parser.Confirm("apply this entry to playing element? (this will overwrite the current source!)", then=lambda:
                 self.main.runAsync(self.applyLRC(entry), context=log))))
+        self.main.runAsync(self.collectLRCAsync(log, new, searchterm))
+    async def collectLRCAsync(self, log, new, searchterm):
         try:
             from urllib.parse import quote
             import aiohttp
@@ -856,7 +854,9 @@ class Lyrics(Page):
                         logLRC(f"ignored unknown tag '{tag}' in LRC source", error=True)
                         style = Lyrics.STYLE_NORMAL
                     if not i[9:10] == ">": continue
-                    ly = Lyrics.processNote(newone.key, newone.solfeo, i[10:])
+                    ly = i[10:]
+                    if style != Lyrics.STYLE_NORMAL:
+                        ly = Lyrics.processNote(newone.key, newone.solfeo, ly)
                     annotations.append((style, ly, i))
                     maxlength = max(maxlength, len(ly))
                 elif i[0:1] == "[":
@@ -1015,6 +1015,7 @@ class Stats(Page):
         if period == 0:
             log(f"period length cannot be zero!", error=True)
             return
+        # TODO: put this newWindow outside async function!
         new = self.main.newWindow(Static(self, title="Loading...", getparser=lambda entry: VimLike.Parser.Error(["err: nothing to do"])))
 
         size = await self.sourcelib.processor.getCountAsync(log, self.pl)
@@ -1536,16 +1537,16 @@ class LibraryPlaylist(Playlist):  # TODO: beautify caching
         if not self.scroll.onScroll(): raise Exception("no element selected!")
         return await self.getBoxSyncHelper(log, self.scroll.size - self.scroll.pos).pe
 
-    async def openSelectedAsync(self):
+    async def openSelectedAsync(self, window):
         pe = await self.getSelectedAsync(self.main.broadcast)
         if not isinstance(pe.lib.kind, EList): return
-        await self.main.newWindow(Playlist(self.main, self.sourcelib)).pushAsync(pe.lib.uuid)
+        await window.pushAsync(pe.lib.uuid)
 
     def onkey(self, key):
         if key == '.': return self.pageparser
         elif key == 'w': self.scroll.scrollUp()
         elif key == 's': self.scroll.scrollDown()
-        elif key == 'd': self.main.runAsync(self.openSelectedAsync())
+        elif key == 'd': self.main.runAsync(self.openSelectedAsync(self.main.newWindow(Playlist(self.main, self.sourcelib))))
 
 
 class Main:

@@ -1098,7 +1098,9 @@ class Playlist(Page):
                         self.main.runAsync(self.dumpClipboardAsync()))),
                 'x': ("clear", self.clearClipboard),
                 's': ("select all elements below (stops if another selected is found)", lambda:
-                    self.main.runAsync(self.addAllToClipboardAsync())),
+                    self.main.runAsync(self.addAllToClipboardAsync(stop=True))),
+                'a': ("select all elements below", lambda:
+                    self.main.runAsync(self.addAllToClipboardAsync(stop=False))),
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
                     self.main.runAsync(self.bumpClipboardAsync())))
             })),
@@ -1410,15 +1412,14 @@ class Playlist(Page):
         else:
             self.pushClipboard(pe)
         self.scroll.scrollDown()
-    async def addAllToClipboardAsync(self):
+    async def addAllToClipboardAsync(self, stop):
         pl = self.current
         startAt = self.scroll.size - self.scroll.pos
         log = self.main.broadcast(f"(playlist->addAllToClipboard) copying elements below {startAt} to clipboard...")
         for index in range(startAt-1, 0, -1):
             pe = await self.sourcelib.processor.getPeAsync(log, pl, index)
             if pe is None: continue
-            if pe.lib.uuid in Playlist.clipboard:
-                log(f"{pe.lib.name} already in clipboard!")
+            if stop and pe.lib.uuid in Playlist.clipboard:
                 break
             self.pushClipboard(pe)
     async def bumpClipboardAsync(self):

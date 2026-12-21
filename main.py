@@ -856,7 +856,9 @@ class Lyrics(Page):
                         logLRC(f"ignored unknown tag '{tag}' in LRC source", error=True)
                         style = Lyrics.STYLE_NORMAL
                     if not i[9:10] == ">": continue
-                    ly = Lyrics.processNote(newone.key, newone.solfeo, i[10:])
+                    ly = i[10:]
+                    if style != Lyrics.STYLE_NORMAL:
+                        ly = Lyrics.processNote(newone.key, newone.solfeo, ly)
                     annotations.append((style, ly, i))
                     maxlength = max(maxlength, len(ly))
                 elif i[0:1] == "[":

@@ -932,115 +932,6 @@ class Lyrics(Page):
                     self.onSync.index += 1
                     if lrc.rawtag is None: break
 
-class Stats(Page):
-    STYLE_NORMAL = {
-        "ST:Date": (Color.MAGENTA, Color.BLACK),
-        "ST:Period": (Color.CYAN, Color.BLACK),
-        "ST:Error": (Color.RED, Color.BLACK),
-    }
-    STYLE_FOCUSED = {
-        "ST:Date": (Color.BLACK, Color.WHITE),
-        "ST:Period": (Color.BLACK, Color.WHITE),
-        "ST:Error": (Color.RED, Color.WHITE),
-    }
-
-    def fetch(self, i):
-        if not self.items: raise Exception("Scroll not ready!")
-        e = self.items[i]
-        return e.wfocused if self.scroll.pos == i else e.wnormal
-    def __init__(self, main, sourcelib, uuid, breadcrumb):
-        self.main = main
-        self.sourcelib = sourcelib
-        self.pl = uuid
-
-        self.parameters = {
-            "begin": SimpleNamespace(name="Lower (from) limit: ", type="date", removable=False, value=None),
-            "stop": SimpleNamespace(name="Upper (until) limit: ", type="date", removable=False, value=None),
-            "period": SimpleNamespace(name="Bucket length: ", type="period", removable=False, value=0)
-        }
-        self.items = None
-        self.scroll = List(self.fetch, 0)
-
-        self.widget = Box(self.scroll, title = f"Statistic launcher - {breadcrumb}")
-        self.widget.page = self
-        self.pageparser = VimLike.Parser.Choice({
-            'e': ("edit parameter", lambda:
-                self.editParameter(self.items[self.scroll.pos].parameter)
-                if self.scroll.onScroll() else VimLike.Parser.Error(["err: no parameter selected"])),
-            'x': ("run", lambda: self.main.runAsync(self.quickCount()))
-        })
-        self.reloadScroll()
-
-    def reloadScroll(self):
-        self.items = []
-        for k,v in self.parameters.items():
-            if v.type == "date":
-                w = (Container(False)
-                    .add(.3, Text(v.name, "ST:Date"))
-                    .add(.7, Text(dateHuman(v.value) if v.value is not None else "None", "ST:Date"))
-                    .ready())
-            elif v.type == "period":
-                w = (Container(False)
-                    .add(.3, Text(v.name, "ST:Period"))
-                    .add(.7, Text(periodHuman(v.value), "ST:Period"))
-                    .ready())
-            else:
-                raise Exception(f"Unknown parameter type for parameter <{v}>")
-
-            self.items.append(SimpleNamespace(
-                wnormal = w.withStyle(Stats.STYLE_NORMAL),
-                wfocused = w.withStyle(Stats.STYLE_FOCUSED),
-                parameter = k
-            ))
-        self.scroll.size = len(self.items)
-        self.scroll.scrollSet()
-
-    def modifyValue(self, v, newvalue):
-        v.value = newvalue
-        self.reloadScroll()
-    def editParameter(self, k):
-        v = self.parameters[k]
-        if v.type == "date":
-            return ParseDate("date", lambda ts: self.modifyValue(v, ts))
-        elif v.type == "period":
-            return ParsePeriod("length", lambda period: self.modifyValue(v, period))
-        else:
-            raise Exception(f"Unknown parameter type for parameter <{v}>")
-
-    async def quickCount(self):
-        log = self.main.broadcast(f"(stats->run) fetching stats...")
-        period = self.parameters["period"].value
-        until = self.parameters["stop"].value or time.time()
-        cap = self.parameters["begin"].value or 0  # TODO: use cap!!
-        if period == 0:
-            log(f"period length cannot be zero!", error=True)
-            return
-        # TODO: put this newWindow outside async function!
-        new = self.main.newWindow(Static(self, title="Loading...", getparser=lambda entry: VimLike.Parser.Error(["err: nothing to do"])))
-
-        size = await self.sourcelib.processor.getCountAsync(log, self.pl)
-        pe = await Playlist.FindLatestAsync(self.sourcelib, self.pl, log, until)  # find highest index inside first bucket (normally playlist's latest element)
-        while pe:
-            until -= period  # move to older bucket
-            if pe.date < until:  # older than bucket start -> bucket is empty
-                blen = 0
-            else:
-                curr = pe.index
-                pe = await Playlist.FindLatestAsync(self.sourcelib, self.pl, log, until, tMax=curr)  # find latest element older than current bucket (possibly None)
-                # tMax=curr means curr (and above) are not checked, since they were returned by more recent calls to FindLatestAsync.
-                blen = curr - (pe.index if pe else 0)
-
-            p = round(100*blen/size, 1)
-            new.addEntry(Text(f"Until {dateHuman(until + period)} -> {blen} elements added ({p}% of whole playlist)"))
-
-        new.setTitle(f"Scan completed successfully.")
-
-    def onkey(self, key):
-        if key == '.': return self.pageparser
-        elif key == 'w': self.scroll.scrollUp()
-        elif key == 's': self.scroll.scrollDown()
-
-
 class Playlist(Page):
     Refreshing = Text("loading list...")
     Failed = Text("error fetching data!")
@@ -1128,9 +1019,7 @@ class Playlist(Page):
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache()))
-            })),
-            'k': ("open stats window for this playlist", lambda:
-                self.main.newWindow(Stats(self.main, self.sourcelib, self.current, self.widget.title)) and None)
+            }))
         })
 
     def startRename(self):

@@ -5,7 +5,6 @@ import socket
 import subprocess
 
 # TODO:
-    # Deprecate porcentual container (Container) widget
     # Mitigate atomicity constraint -> make upper bits of btype random as to avoid collisions
         # Or add 1 more byte and make that one random, leaving the other one for element type
 
@@ -410,14 +409,8 @@ class MergeWindow(Page):
                 sid = "MW:Error"
             else:
                 sid = reason
-            w = (Container(False)
-                .add(.3, Text(
-                    "("
-                    + (f"{d1} {direction} {d2}" if type(d1)==type(d2)==int else direction)
-                    + f") {reason}",
-                    sid=sid))
-                .add(.7, Text(f"({uuid.hex()}) {tracked.latestName}", sid=sid))
-                .ready())
+            rtext = f" ...{reason} " + (f"({d1} {direction} {d2})" if type(d1)==type(d2)==int else direction) + " "
+            w = Text(f"({uuid.hex()}) {tracked.latestName}", sid=sid).addFixedRight(len(rtext), Text(rtext, sid=sid))
             self.difflist.append(SimpleNamespace(
                 reason = reason,
                 identifier = identifier,

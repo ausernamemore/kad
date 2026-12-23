@@ -1170,7 +1170,8 @@ class Playlist(Page):
         logFetch("UUID: " + pe.lib.uuid.hex())
         logFetch("name: " + pe.lib.name)
     async def playSelectedAsync(self, isRandomMode=False):
-        self.main.playback.randomseed = int(time.time()) if isRandomMode else None
+        self.main.playback.randomseed = (
+            (self.main.playback.randomseed or int(time.time())) if isRandomMode else None)
         log = self.main.broadcast(f"(playlist->playSelected) playing selected element")
         if not self.scroll.onScroll(): return None
         await self.main.playback.playAsync(log, self.current, self.scroll.size - self.scroll.pos)

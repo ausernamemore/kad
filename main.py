@@ -977,15 +977,12 @@ class Playlist(Page):
             })),
             ' ': ("toggle element on clipboard", lambda:
                 self.main.runAsync(self.toggleSelectedToClipboardAsync())),
+            'a': ("set anchor at selected element", ???),
             's': ("clipboard options", VimLike.Parser.Choice({
-                'v': ("paste all to this playlist", lambda:
-                    VimLike.Parser.Confirm(f"confirm (add {len(Playlist.clipboard)} elements)", then=lambda:
-                        self.main.runAsync(self.dumpClipboardAsync()))),
+                'a': ("select all elements in anchor", lambda:  # DEPRECATE
+                    VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
+                    self.main.runAsync(self.addAnchorToClipboardAsync(self.anchor))),
                 'x': ("clear", self.clearClipboard),
-                's': ("select all elements below (stops if another selected is found)", lambda:
-                    self.main.runAsync(self.addAllToClipboardAsync(stop=True))),
-                'a': ("select all elements below", lambda:
-                    self.main.runAsync(self.addAllToClipboardAsync(stop=False))),
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
                     self.main.runAsync(self.bumpClipboardAsync())))
             })),
@@ -1000,15 +997,19 @@ class Playlist(Page):
                 'u': ("show element's debug information", lambda:
                     self.main.runAsync(self.inspectSelectedAsync()))
             })),
-            '+': ("create new element in current playlist", VimLike.Parser.Choice({
-                's': ("song element", VimLike.Parser.Confirm("confirm", lambda:
+            '+': ("add elements to current playlist", VimLike.Parser.Choice({
+                'v': ("paste all from clipboard (not in order)", lambda:
+                    VimLike.Parser.Confirm(f"confirm (add {len(Playlist.clipboard)} elements)", then=lambda:
+                        self.main.runAsync(self.dumpClipboardAsync()))),
+                's': ("new song element", VimLike.Parser.Confirm("confirm", lambda:
                     self.main.runAsync(self.newElementAsync(ESong)))),
-                'l': ("playlist element", VimLike.Parser.Confirm("confirm", lambda:
+                'l': ("new playlist element", VimLike.Parser.Confirm("confirm", lambda:
                     self.main.runAsync(self.newElementAsync(EList))))
             })),
             '-': ("pop element from playlist",
+                VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
                 VimLike.Parser.Confirm("are you sure?", then=lambda:
-                    self.main.runAsync(self.popSelectedAsync()))),
+                    self.main.runAsync(self.popAnchorAsync(self.anchor)))),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache()))
@@ -1233,7 +1234,10 @@ class Playlist(Page):
                 await self.copySong(log, pe, path)
             finally:
                 os.remove(path)
-    async def popSelectedAsync(self):
+    
+    async def popAnchorAsync(self, anchor):
+        ???
+    async def popSelectedAsync(self):  # DEPRECATE
         log = self.main.broadcast(f"(playlist->popSelected) removing element from playlist...")
         pe = await self.getSelectedAsync(log)
         listlib = await self.sourcelib.processor.getLibAsync(log, self.current)
@@ -1295,8 +1299,10 @@ class Playlist(Page):
             self.popClipboard(pe.lib.uuid)
         else:
             self.pushClipboard(pe)
-        self.scroll.scrollDown()
-    async def addAllToClipboardAsync(self, stop):
+        self.scroll.scrollUp()
+    async def addAnchorToClipboardAsync(self, anchor):
+        ???
+    async def addAllToClipboardAsync(self, stop):  # DEPRECATE
         pl = self.current
         startAt = self.scroll.size - self.scroll.pos
         log = self.main.broadcast(f"(playlist->addAllToClipboard) copying elements below {startAt} to clipboard...")

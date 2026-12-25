@@ -947,12 +947,12 @@ class Playlist(Page):
         "PE:InClipboard": (Color.YELLOW, Color.WHITE)
     }
     STYLE_ANCHORED = {
-        "PE:Other": (Color.WHITE, Color.YELLOW),
-        "PE:Song": (Color.WHITE, Color.YELLOW),
-        "PE:Error": (Color.WHITE, Color.YELLOW),
-        "PE:Playlist": (Color.WHITE, Color.YELLOW),
-        "PE:Loading": (Color.WHITE, Color.YELLOW),
-        "PE:InClipboard": (Color.WHITE, Color.YELLOW)
+        "PE:Other": (Color.BLACK, Color.YELLOW),
+        "PE:Song": (Color.BLACK, Color.YELLOW),
+        "PE:Error": (Color.BLACK, Color.YELLOW),
+        "PE:Playlist": (Color.BLACK, Color.YELLOW),
+        "PE:Loading": (Color.BLACK, Color.YELLOW),
+        "PE:InClipboard": (Color.BLACK, Color.YELLOW)
     }
 
     clipboard = set()  # global to all Playlist instances!
@@ -987,12 +987,12 @@ class Playlist(Page):
             })),
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
-                self.main.runAsync(self.toggleOnClipboardAsync(self.selected))),
+                self.toggleOnClipboard(self.selected)),
             'a': ("set anchor at selected element", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.updateAnchor(self.selected)),
             's': ("clipboard options", VimLike.Parser.Choice({
-                'a': ("select all elements in anchor", lambda:
+                'a': ("copy all anchored elements", lambda:
                     VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
                     self.main.runAsync(self.addAnchorToClipboardAsync(self.anchor, self.selected))),
                 'x': ("clear", self.clearClipboard),
@@ -1010,9 +1010,10 @@ class Playlist(Page):
                 'x': ("delete element contents from library", lambda:
                     VimLike.Parser.Confirm("confirm global removal (this cannot be undone!)", then=lambda pe=self.selected:
                         self.main.runAsync(self.freeAsync(pe)))),
-                'c': ("fetch song from local file", VimLike.Parser.String("raw path", lambda path:
+                'c': ("fetch song from local file", 
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
-                    self.main.runAsync(self.cloneAsync(self.selected, path)))),
+                    VimLike.Parser.String("raw path", lambda path, pe=self.selected:
+                        self.main.runAsync(self.cloneAsync(pe, path)))),
                 'u': ("show element's debug information", lambda: self.main.runAsync(self.inspectAsync(self.selected)))
             })),
             '+': ("add elements to current playlist", VimLike.Parser.Choice({
@@ -1025,10 +1026,10 @@ class Playlist(Page):
                 'l': ("new playlist element", VimLike.Parser.Confirm("confirm", lambda:
                     self.main.runAsync(self.newElementAsync(EList))))
             })),
-            '-': ("pop element from playlist",
+            '-': ("pop element from playlist", lambda:
                 VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
-                VimLike.Parser.Confirm("are you sure?", then=lambda:
-                    self.main.runAsync(self.popElementAsync(self.anchor, self.selected)))),
+                VimLike.Parser.Confirm("are you sure?", then=lambda start=self.anchor, stop=self.selected:
+                    self.main.runAsync(self.popElementAsync(start, stop)))),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache()))
@@ -1090,6 +1091,7 @@ class Playlist(Page):
         else:  # atomic update (no awaits in between) so scroll doesn't get half-states
             self.widget.title = breadcrumb
             self.widget.draw()
+            self.anchor = None
             self.current = uuid
             self.scroll.size = size
             self.scroll.scrollSet(-1 if index is None else max(-1, self.scroll.size - index))
@@ -1108,7 +1110,7 @@ class Playlist(Page):
             raise Exception(f"Couldn't fetch the element i{index} of playlist {pl.hex()}")
         # focus changed, don't update
         if pl != self.current: return
-        if pe.index != index: return
+        if index != self.scroll.size - self.scroll.pos: return
         if self.anchor and pe.index <= self.anchor.index: self.anchor = None  # cancel anchoring if scroll reaches it
         self.selected = pe
         self.scroll.draw()
@@ -1316,7 +1318,7 @@ class Playlist(Page):
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
         while (uuid := self.popClipboard()):
             await self.sourcelib.processor.addToPlaylist(log, lib, uuid)
-    async def toggleOnClipboardAsync(self, pe):
+    def toggleOnClipboard(self, pe):
         if pe.lib.uuid in Playlist.clipboard:
             self.popClipboard(pe.lib.uuid)
         else:
@@ -1329,8 +1331,8 @@ class Playlist(Page):
         index = start.index
         while index <= self.scroll.size and (not stop or index < stop.index):
             pe = await self.sourcelib.processor.getPeAsync(log, pl, index)
-            if pe is None: continue
-            self.pushClipboard(pe)
+            if pe is not None:
+                self.pushClipboard(pe)
             index += 1
         self.anchor = None
         self.scroll.draw()

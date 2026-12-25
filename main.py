@@ -1002,19 +1002,19 @@ class Playlist(Page):
             'e': ("element options", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 VimLike.Parser.Choice({
-                'n': ("rename element", lambda: self.startRename(self.selected)),
-                'y': ("download song from web", lambda:
+                'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.selected)),
+                'y': ("download from web", lambda:
                     VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("link", lambda link, pe=self.selected:
                         self.main.runAsync(self.downloadAsync(pe, link)))),
-                'x': ("delete element contents from library", lambda:
+                'x': ("delete data from library", lambda:
                     VimLike.Parser.Confirm("confirm global removal (this cannot be undone!)", then=lambda pe=self.selected:
                         self.main.runAsync(self.freeAsync(pe)))),
-                'c': ("fetch song from local file", 
+                'c': ("copy from a local file", 
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("raw path", lambda path, pe=self.selected:
                         self.main.runAsync(self.cloneAsync(pe, path)))),
-                'u': ("show element's debug information", lambda: self.main.runAsync(self.inspectAsync(self.selected)))
+                'u': ("show debug information", lambda: self.main.runAsync(self.inspectAsync(self.selected)))
             })),
             '+': ("add elements to current playlist", VimLike.Parser.Choice({
                 'v': ("paste all from clipboard (not in order)", lambda:
@@ -1047,7 +1047,7 @@ class Playlist(Page):
         return (
             e.wanchored if self.anchor is not None and index >= self.anchor and
                 (not self.selected or index < self.selected.index)  # cursor is within anchored region
-            else e.wfocused if self.selected and self.selected.index == index
+            else e.wfocused if self.selected and self.selected.index == index and shown == self.scroll.pos
             else e.wnormal)
 
     # Navigation functions

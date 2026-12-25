@@ -366,7 +366,7 @@ class MergeWindow(Page):
         self.wrapper.swap(MergeWindow.WORKING)
         if Playlist.clipboard:
             log = self.main.broadcast(f"(sync->discovery) collecting selected elements...")
-            candidates = Playlist.clipboard
+            candidates = Playlist.clipboard.copy()
         else:
             log = self.main.broadcast(f"(sync->discovery) collecting differing elements...")
             candidates = await Clog.fastdiff(log, self.lib1, self.lib2)
@@ -751,7 +751,7 @@ class Lyrics(Page):
             VimLike.Parser.Error(["err: no entry selected"]) if entry is None
             else VimLike.Parser.Confirm("apply this entry to playing element? (this will overwrite the current source!)", then=lambda:
                 self.main.runAsync(self.applyLRC(entry), context=log))))
-        self.main.runAsync(self.collectLRCAsync(log, new, searchterm))
+        self.main.runAsync(self.collectLRCAsync(log, new, searchterm), context=log)
     async def collectLRCAsync(self, log, new, searchterm):
         try:
             from urllib.parse import quote

@@ -988,7 +988,7 @@ class Playlist(Page):
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.toggleOnClipboard(self.selected)),
-            'a': ("set anchor at selected element", lambda:
+            'w': ("set anchor at selected element", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.updateAnchor(self.selected)),
             's': ("clipboard options", VimLike.Parser.Choice({
@@ -1028,8 +1028,8 @@ class Playlist(Page):
             })),
             '-': ("pop element from playlist", lambda:
                 VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
-                VimLike.Parser.Confirm("are you sure?", then=lambda start=self.anchor, stop=self.selected:
-                    self.main.runAsync(self.popElementAsync(start, stop)))),
+                VimLike.Parser.Confirm(f"are you sure? {(self.selected.index if self.selected else self.scroll.size+1) - self.anchor} elements will be removed",
+                    then=lambda start=self.anchor, stop=self.selected: self.main.runAsync(self.popElementAsync(start, stop)))),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache()))
@@ -1045,8 +1045,8 @@ class Playlist(Page):
         index = self.scroll.size - shown
         e = self.sourcelib.processor.getBoxSync(self.main.broadcast, self.current, index)
         return (
-            e.wanchored if self.anchor and index >= self.anchor.index and
-                (not self.selected or index < self.selected.index)  # cursor is above anchor point
+            e.wanchored if self.anchor is not None and index >= self.anchor and
+                (not self.selected or index < self.selected.index)  # cursor is within anchored region
             else e.wfocused if self.selected and self.selected.index == index
             else e.wnormal)
 
@@ -1091,7 +1091,8 @@ class Playlist(Page):
         else:  # atomic update (no awaits in between) so scroll doesn't get half-states
             self.widget.title = breadcrumb
             self.widget.draw()
-            self.anchor = None
+            # keep anchor only if it's within bounds; reset otherwise
+            self.anchor = self.anchor if self.anchor is not None and self.anchor < self.scroll.size else None
             self.current = uuid
             self.scroll.size = size
             self.scroll.scrollSet(-1 if index is None else max(-1, self.scroll.size - index))
@@ -1111,12 +1112,12 @@ class Playlist(Page):
         # focus changed, don't update
         if pl != self.current: return
         if index != self.scroll.size - self.scroll.pos: return
-        if self.anchor and pe.index <= self.anchor.index: self.anchor = None  # cancel anchoring if scroll reaches it
+        if self.anchor is not None and pe.index <= self.anchor: self.anchor = None  # cancel anchoring if scroll reaches it
         self.selected = pe
         self.scroll.draw()
 
     def updateAnchor(self, pe):  # set anchor point and scroll up once
-        self.anchor = pe
+        self.anchor = pe.index
         self.scroll.scrollUp()
         self.updateSelected()
 
@@ -1325,16 +1326,14 @@ class Playlist(Page):
             self.pushClipboard(pe)
         self.scroll.scrollUp()
         self.updateSelected()
-    async def addAnchorToClipboardAsync(self, start, stop):
+    async def addAnchorToClipboardAsync(self, index, stop):
         pl = self.current
         log = self.main.broadcast(f"(playlist->addAllToClipboard) copying anchored elements to clipboard...")
-        index = start.index
         while index <= self.scroll.size and (not stop or index < stop.index):
             pe = await self.sourcelib.processor.getPeAsync(log, pl, index)
             if pe is not None:
                 self.pushClipboard(pe)
             index += 1
-        self.anchor = None
         self.scroll.draw()
     async def bumpClipboardAsync(self):
         log = self.main.broadcast(f"(playlist->bumpClipboard) correcting versions...")

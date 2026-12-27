@@ -731,7 +731,7 @@ class Lyrics(Page):
             'b': ("search for lyrics online (provided by lrclib.net)",
                 VimLike.Parser.String("search query", self.searchLRC)),
             'x': ("delete these lyrics",
-                VimLike.Parser.Confirm("confirm removal (this cannot be undone!)", then=lambda:
+                VimLike.Parser.Confirm("confirm removal? this cannot be undone!", then=lambda:
                     self.main.runAsync(self.removeLRCAsync()))),
             'e': ("edit on text editor", lambda:
                 self.main.runAsync(self.openOnEditor())),
@@ -1008,7 +1008,7 @@ class Playlist(Page):
                     VimLike.Parser.String("link", lambda link, pe=self.selected:
                         self.main.runAsync(self.downloadAsync(pe, link)))),
                 'x': ("delete data from library", lambda:
-                    VimLike.Parser.Confirm("confirm global removal (this cannot be undone!)", then=lambda pe=self.selected:
+                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
                         self.main.runAsync(self.freeAsync(pe)))),
                 'c': ("copy from a local file", 
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
@@ -1028,7 +1028,10 @@ class Playlist(Page):
             })),
             '-': ("pop element from playlist", lambda:
                 VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
-                VimLike.Parser.Confirm(f"are you sure? {(self.selected.index if self.selected else self.scroll.size+1) - self.anchor} elements will be removed",
+                VimLike.Parser.Confirm(
+                    (f"remove {self.selected.index - self.anchor} elements below '{self.selected.lib.name}'"
+                    if self.selected else f"remove latest {self.scroll.size+1 - self.anchor} elements")
+                    + "? this cannot be undone!",
                     then=lambda start=self.anchor, stop=self.selected: self.main.runAsync(self.popElementAsync(start, stop)))),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:

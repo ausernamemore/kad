@@ -1126,10 +1126,12 @@ class Playlist(Page):
 
     # General functions
     def seekToId(self, index):
-        if (index == 0):
+        if index == 0:
             self.scroll.scrollSet()
-        elif 1 <= index <= self.scroll.size:
+        elif 0 < index <= self.scroll.size:
             self.scroll.scrollSet(self.scroll.size - index)
+        else:
+            return VimLike.Parser.Error(["err: index is out of bounds! tip: use i0 to reach the top"])
         self.updateSelected()
     async def searchAsync(self, words):
         log = self.main.broadcast(f"(playlist->search) searching for target: {words}")

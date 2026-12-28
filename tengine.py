@@ -292,12 +292,10 @@ class List(Widget):
             element = self.fetch(i) if 0 <= i < self.size else None
             if element:
                 element.placeAt(self.env.derive(
-                    self.env.origin[0]+c, self.env.origin[1]+1, 1, self.env.size[1]-1))
+                    self.env.origin[0]+c, self.env.origin[1], 1, self.env.size[1]))
                 self.drawn.append(element)
             else:
-                self.env.screen.std.addstr(self.env.origin[0]+c, self.env.origin[1]+1, " ".ljust(self.env.size[1]-1), color)
-            self.env.screen.std.addstr(self.env.origin[0]+c, self.env.origin[1], " ", color)
-        
+                self.env.screen.std.addstr(self.env.origin[0]+c, self.env.origin[1], " ".ljust(self.env.size[1]), color)
             i += 1
 
         self.env.screen.std.addstr(self.env.origin[0]+self.env.size[0]-1, self.env.origin[1],
@@ -515,6 +513,8 @@ class VimLike:
         self.setFrame(None)
 
     def setFrame(self, newframe):
+        if newframe is None:  # clear autocomplete when going back to mainparser
+            self.autocomplete.clear()
         self.framestack = newframe or SimpleNamespace(prev=None, parser=self.mainparser, prefix="vim> ")
         if not isinstance(self.framestack.parser, VimLike.Parser):
             raise Exception("[setFrame] Frame must be a Parser object")
@@ -528,15 +528,19 @@ class VimLike:
         if key == K.DELALL:
             self.setFrame(None)
         elif key == K.BACKSPACE:
-            self.setFrame(self.framestack.prev)
-        elif key == K.LEFT and self.framestack.prev is not None:  # save to autocomplete and rollback
-            self.autocomplete.append(self.framestack.key)
-            self.setFrame(self.framestack.prev)
+            if self.framestack.prev:
+                self.setFrame(self.framestack.prev[0])
+
+        elif key == K.LEFT and self.framestack.prev:  # save to autocomplete and rollback
+            frame, key = self.framestack.prev
+            self.autocomplete.append(key)
+            self.setFrame(frame)
         elif key == K.RIGHT and self.autocomplete:  # fill from autocomplete
             self.onkey(self.autocomplete.pop())
         elif key == K.RIGHTALL and self.autocomplete:  # fill all from autocomplete
             while self.autocomplete:
                 self.onkey(self.autocomplete.pop())
+
         elif key == K.UP and self.memory:
             if self.memory:
                 if self.framestack is self.memory[-1]:
@@ -548,10 +552,10 @@ class VimLike:
         else:
             if (newparser := self.framestack.parser.then(key)):
                 self.setFrame(SimpleNamespace(
-                    key = key,
-                    prev = self.framestack,
-                    parser = newparser,
-                    prefix = self.framestack.prefix + VimLike.tochar(key)))
+                key=key,
+                prev=(self.framestack, key),
+                parser=newparser,
+                prefix = self.framestack.prefix + VimLike.tochar(key)))
             else:
                 self.setFrame(None)
 

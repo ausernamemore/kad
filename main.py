@@ -979,12 +979,6 @@ class Playlist(Page):
             'd': ("find by date", ParseDate(
                 "date cap (find latest older than it)", lambda ts:
                     self.main.runAsync(self.gotoLatestAsync(ts)))),
-            'p': ("playback options", VimLike.Parser.Choice({
-                'p': ("play element (sequential)", lambda:
-                    self.main.runAsync(self.playSelectedAsync(False))),
-                'r': ("play element (shuffled)", lambda:
-                    self.main.runAsync(self.playSelectedAsync(True)))
-            })),
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.toggleOnClipboard(self.selected)),
@@ -1015,6 +1009,12 @@ class Playlist(Page):
                     VimLike.Parser.String("raw path", lambda path, pe=self.selected:
                         self.main.runAsync(self.cloneAsync(pe, path)))),
                 'u': ("show debug information", lambda: self.main.runAsync(self.inspectAsync(self.selected)))
+            })),
+            'p': ("playback options", VimLike.Parser.Choice({
+                'p': ("play element (sequential)", lambda:
+                    self.main.runAsync(self.playSelectedAsync(False))),
+                'r': ("play element (shuffled)", lambda:
+                    self.main.runAsync(self.playSelectedAsync(True)))
             })),
             '+': ("add elements to current playlist", VimLike.Parser.Choice({
                 'v': ("paste all from clipboard (not in order)", lambda:
@@ -1199,6 +1199,7 @@ class Playlist(Page):
         log("UUID: " + pe.lib.uuid.hex())
         log("name: " + pe.lib.name)
     async def playSelectedAsync(self, isRandomMode=False):
+        assert self.current is not None  # can only play inside a playlist
         self.main.playback.randomseed = (
             (self.main.playback.randomseed or int(time.time())) if isRandomMode else None)
         log = self.main.broadcast(f"(playlist->playSelected) playing selected element")
@@ -1266,6 +1267,7 @@ class Playlist(Page):
                 os.remove(path)
 
     async def popElementAsync(self, start, stop):
+        assert self.current is not None
         raise Exception("DEPRECATED! TODO!")
         log = self.main.broadcast(f"(playlist->popSelected) removing element from playlist...")
         listlib = await self.sourcelib.processor.getLibAsync(log, self.current)
@@ -1287,7 +1289,8 @@ class Playlist(Page):
         pe.lib.name = newname
         pe.lib.share.body.text = newname
         pe.lib.share.draw()
-    async def newElementAsync(self, kindclass):
+    async def newElementAsync(self, kindclass):  # TODO: move out of playlist class
+        assert self.current is not None
         log = self.main.broadcast(f"(playlist->new) creating new element")
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
         uuid = await self.sourcelib.newElement(log, kindclass)
@@ -1320,6 +1323,7 @@ class Playlist(Page):
     def clearClipboard(self):
         while self.popClipboard(): pass
     async def dumpClipboardAsync(self):
+        assert self.current is not None
         log = self.main.broadcast(f"(playlist->dumpClipboard) adding {len(Playlist.clipboard)} elements from clipboard...")
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
         while (uuid := self.popClipboard()):
@@ -1357,73 +1361,46 @@ class Playlist(Page):
         elif key == 'd': return self.openSelected()
         elif key == 'a': self.main.runAsync(self.popAsync())
 
-class LibraryPlaylist(Playlist):  # TODO: beautify caching
+class LibraryPlaylist(Playlist):
     """
-        Restricted version of Playlist where navlock, current and tracked are not defined.
+        Restricted version of Playlist where navlock and tracked are not defined, and current is None.
         .pageparser is modified so that some methods are not accessible, and others reimplemented.
     """
 
-    async def loadBoxAsyncHelper(self, log, index, box):
-        try:
-            async with self.sourcelib.clog.batch(log):
-                #if index > listdata.size:
-                #    raise Exception(f"error: out of bounds element for playlist {listuuid.hex()} (i{index}/{size})")
-                size = await self.sourcelib.clog.getRows()
-                offset = (index-1)*Clog.BytesPerRow
-                row = await self.sourcelib.readAt('clog', offset, Clog.BytesPerRow)
-                uuid = row[:Clog.NonceOffset]
-                lib = await self.sourcelib.processor.getLibAsync(log, uuid)
-                box.pe.set_result(SimpleNamespace(lib=lib))
-
-                tleft = str(index).rjust(len(str(size))) + "  "
-                box.wbase.swap(lib.share.fork()
-                    .addFixedLeft(len(tleft), Text(tleft, "PE:Other")))
-        except Exception as e:
-            box.pe.set_exception(e)
-            box.wbase.swap(Text(str(box.pe.exception()), sid="PE:Error"))
-    def getBoxSyncHelper(self, log, index):
-        if index < 1: raise Exception("Element must be at least 1")
-        if index not in self.clogcachedict:
-            wrap = Wrapper(Playlist.Loading)
-            box = SimpleNamespace(
-                wbase = wrap,
-                wnormal = wrap.withStyle(Playlist.STYLE_NORMAL),
-                wfocused = wrap.withStyle(Playlist.STYLE_FOCUSED),
-                wanchored = wrap.withStyle(Playlist.STYLE_ANCHORED),
-                pe = asyncio.Future())
-            self.main.runAsync(self.loadBoxAsyncHelper(log, index, box), context=log)
-            self.clogcachedict[index] = box
-        return self.clogcachedict[index]
-
     def __init__(self, main, sourcelib):  # (main is overriden)
-        self.main = main
-        self.sourcelib = sourcelib
-        self.scroll = List(self.fetch, 0)
-        self.wrapper = Wrapper(Playlist.Refreshing)
-        self.widget = Box(self.wrapper, title=self.sourcelib.displayName)
-        self.widget.page = self
-
+        super().__init__(main, sourcelib)
+        self.current = None
         self.clogcachedict = {}
 
-        raise Exception("DEPRECATED! TODO!")
         self.pageparser = VimLike.Parser.Choice({
             'i': ("seek to index", VimLike.Parser.Digit("index to seek", self.seekToId)),
-            ' ': ("toggle element on clipboard", lambda:
-                self.main.runAsync(self.toggleSelectedToClipboardAsync())),
-            'd': ("find by uuid", VimLike.Parser.String(
+            'f': ("search", VimLike.Parser.String(
+                "targets (compose with spaces) (special ones: \\err, \\lrc, \\uuid[], \\auth[])", lambda s:
+                    self.main.runAsync(self.searchAsync(s)))),
+            'u': ("find by uuid", VimLike.Parser.String(
                 "uuid to search", lambda ts:
                     self.main.runAsync(self.gotoUuidAsync(ts)))),
+            ' ': ("toggle element on clipboard", lambda:
+                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
+                self.toggleOnClipboard(self.selected)),
+            'w': ("set anchor at selected element", lambda:
+                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
+                self.updateAnchor(self.selected)),
+            's': ("clipboard options", VimLike.Parser.Choice({
+                'a': ("copy all anchored elements", lambda:
+                    VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
+                    self.main.runAsync(self.addAnchorToClipboardAsync(self.anchor, self.selected))),
+                'x': ("clear", self.clearClipboard),
+                'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
+                    self.main.runAsync(self.bumpClipboardAsync())))
+            })),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache()))
             }))
         })
 
-    def fetch(self, shown):
-        e = self.getBoxSyncHelper(self.main.broadcast, self.scroll.size - shown)
-        return e.wfocused if self.scroll.pos == shown else e.wnormal
-
-    async def gotoUuidAsync(self, target):
+    async def gotoUuidAsync(self, target):  # binary search on UUID
         log = self.main.broadcast(f"(playlist->findUuid) searching for uuid target {target}")
         try:
             uuid = bytes.fromhex(target)
@@ -1436,7 +1413,7 @@ class LibraryPlaylist(Playlist):  # TODO: beautify caching
         while tMin < tMax:
             pivot = (tMin + tMax + 1)//2
             log(f"searching index {pivot}...")
-            pe = await self.getBoxSyncHelper(log, pivot).pe
+            pe = await self.sourcelib.processor.getPeAsync(log, None, pivot)
             if pe is None: return  #  TODO: what do we do here?
             if pe.lib.uuid == uuid:
                 self.seekToId(pivot)
@@ -1456,20 +1433,18 @@ class LibraryPlaylist(Playlist):  # TODO: beautify caching
         self.scroll.scrollSet()
         self.wrapper.swap(self.scroll)
 
-    async def getSelectedAsync(self, log):  # Note: will raise if no element is selected!
-        if not self.scroll.onScroll(): raise Exception("no element selected!")
-        return await self.getBoxSyncHelper(log, self.scroll.size - self.scroll.pos).pe
-
-    async def openSelectedAsync(self, window):
-        pe = await self.getSelectedAsync(self.main.broadcast)
-        if not isinstance(pe.lib.kind, EList): return
-        await window.pushAsync(pe.lib.uuid)
-
     def onkey(self, key):
         if key == '.': return self.pageparser
-        elif key == 'w': self.scroll.scrollUp()
-        elif key == 's': self.scroll.scrollDown()
-        elif key == 'd': self.main.runAsync(self.openSelectedAsync(self.main.newWindow(Playlist(self.main, self.sourcelib))))
+        elif key == 'w':
+            self.scroll.scrollUp()
+            self.updateSelected()
+        elif key == 's':
+            self.scroll.scrollDown()
+            self.updateSelected()
+        elif key == 'd':
+            if (pe := self.selected) is None: return VimLike.Parser.Error(["err: no element selected!"])
+            if not isinstance(pe.lib.kind, EList): return VimLike.Parser.Error(["err: can only open List elements"])
+            self.main.runAsync(self.main.newWindow(Playlist(self.main, self.sourcelib)).pushAsync(pe.lib.uuid))
 
 
 class Main:
@@ -1646,31 +1621,47 @@ class KadProcessor:
 
     async def loadBoxAsync(self, log, listuuid, index, box):
         try:
-            listdata = await self.getListdataAsync(log, listuuid)
-            if index > listdata.size:
-                raise Exception(f"error: out of bounds element for playlist {listuuid.hex()} (i{index}/{listdata.size})")
-            playlist = await self.getLibAsync(log, listuuid)
-            rowb = await self.sourcelib.readAt(playlist.kind.n4o,
-                listdata.listoffset + (index-1)*EList.BytesPerRow, EList.BytesPerRow)
-            uuid = rowb[:EList.RowAuthorOffset]
-            auth = rowb[EList.RowAuthorOffset:EList.RowDateOffset]
-            date = BtI(rowb[EList.RowDateOffset:])
-            isOwned = "*" if auth == listdata.listauth else " "
-            lib = await self.getLibAsync(log, uuid)
-            box.pe.set_result(SimpleNamespace(date=date, lib=lib, rowb=rowb, auth=auth, index=index))
-    
-            tleft = str(index).rjust(len(str(listdata.size))) + ".  "
-            tright = dateHuman(date) + f" by {isOwned}{auth.hex()} "
-            box.wbase.swap(
-                lib.share.fork()
-                    .addFixedLeft(len(tleft), Text(tleft, "PE:Other"))
-                    .addFixedRight(len(tright), Text(tright, "PE:Other")))
+            if listuuid is None:  # library element
+                async with self.sourcelib.clog.batch(log):  # TODO: beautify caching
+                    size = await self.sourcelib.clog.getRows()
+                    #if index > listdata.size:
+                    #    raise Exception(f"error: out of bounds (i{index}/{size}) for playlist {listuuid.hex()}")
+                    offset = (index-1)*Clog.BytesPerRow
+                    row = await self.sourcelib.readAt('clog', offset, Clog.BytesPerRow)
+                    uuid = row[:Clog.NonceOffset]
+                lib = await self.sourcelib.processor.getLibAsync(log, uuid)
+                box.pe.set_result(SimpleNamespace(index=index, lib=lib))
+                textl = " " + str(index).rjust(len(str(size))) + "  "
+                textr = " " + lib.uuid.hex() + " "
+                box.wbase.swap(
+                    lib.share.fork()
+                    .addFixedLeft(len(textl), Text(textl, "PE:Other"))
+                    .addFixedRight(len(textr), Text(textr, "PE:Other")))
+            else:
+                listdata = await self.getListdataAsync(log, listuuid)
+                if index > listdata.size:
+                    raise Exception(f"error: out of bounds (i{index}/{listdata.size}) for playlist {listuuid.hex()}")
+                playlist = await self.getLibAsync(log, listuuid)
+                rowb = await self.sourcelib.readAt(playlist.kind.n4o,
+                    listdata.listoffset + (index-1)*EList.BytesPerRow, EList.BytesPerRow)
+                uuid = rowb[:EList.RowAuthorOffset]
+                auth = rowb[EList.RowAuthorOffset:EList.RowDateOffset]
+                date = BtI(rowb[EList.RowDateOffset:])
+                isOwned = "*" if auth == listdata.listauth else " "
+                lib = await self.getLibAsync(log, uuid)
+                box.pe.set_result(SimpleNamespace(date=date, lib=lib, rowb=rowb, auth=auth, index=index))
+                textl = " " + str(index).rjust(len(str(listdata.size))) + ".  "
+                textr = " " + dateHuman(date) + f" by {isOwned}{auth.hex()} "
+                box.wbase.swap(
+                    lib.share.fork()
+                    .addFixedLeft(len(textl), Text(textl, "PE:Other"))
+                    .addFixedRight(len(textr), Text(textr, "PE:Other")))
         except Exception as e:
             box.pe.set_exception(e)
             box.wbase.swap(Text(str(box.pe.exception()), sid="PE:Error"))
     def getBoxSync(self, log, listuuid, index):
         if index < 1: raise Exception("Element must be at least 1")
-        k = str(listuuid) + "::elements"
+        k = "inspector" if listuuid is None else str(listuuid) + "::elements"
         if k not in self.cachedict: self.cachedict[k] = {}
         if index not in self.cachedict[k]:
             #log = log(f"(lib->getBoxSync) cache miss for element {index} of playlist {listuuid.hex()}...")
@@ -1684,7 +1675,7 @@ class KadProcessor:
             self.main.runAsync(self.loadBoxAsync(log, listuuid, index, box), context=log)
             self.cachedict[k][index] = box
         return self.cachedict[k][index]
-    async def getPeAsync(self, log, listuuid, index):  # returns {date: Int, lib: LibElement, auth: Bytes, rowb: Bytes, index: Int} or None if not present
+    async def getPeAsync(self, log, listuuid, index):  # returns {date: Int, lib: LibElement, auth: Bytes, rowb: Bytes, index: Int} or None if not present. if listuuid is None, the element is searched in the library instead
         return await self.getBoxSync(log, listuuid, index).pe
 
     def invalidate(self, log, listlib, rearrange=False):

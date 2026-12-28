@@ -292,12 +292,10 @@ class List(Widget):
             element = self.fetch(i) if 0 <= i < self.size else None
             if element:
                 element.placeAt(self.env.derive(
-                    self.env.origin[0]+c, self.env.origin[1]+1, 1, self.env.size[1]-1))
+                    self.env.origin[0]+c, self.env.origin[1], 1, self.env.size[1]))
                 self.drawn.append(element)
             else:
-                self.env.screen.std.addstr(self.env.origin[0]+c, self.env.origin[1]+1, " ".ljust(self.env.size[1]-1), color)
-            self.env.screen.std.addstr(self.env.origin[0]+c, self.env.origin[1], " ", color)
-        
+                self.env.screen.std.addstr(self.env.origin[0]+c, self.env.origin[1], " ".ljust(self.env.size[1]), color)
             i += 1
 
         self.env.screen.std.addstr(self.env.origin[0]+self.env.size[0]-1, self.env.origin[1],

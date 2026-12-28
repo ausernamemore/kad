@@ -1026,13 +1026,7 @@ class Playlist(Page):
                 'l': ("new playlist element", VimLike.Parser.Confirm("confirm", lambda:
                     self.main.runAsync(self.newElementAsync(EList))))
             })),
-            '-': ("pop element from playlist", lambda:
-                VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
-                VimLike.Parser.Confirm(
-                    (f"remove {self.selected.index - self.anchor} elements below '{self.selected.lib.name}'"
-                    if self.selected else f"remove latest {self.scroll.size+1 - self.anchor} elements")
-                    + "? this cannot be undone!",
-                    then=lambda start=self.anchor, stop=self.selected: self.main.runAsync(self.popElementAsync(start, stop)))),
+            '-': ("pop element from playlist", self.popElementsAsync),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache()))
@@ -1266,12 +1260,18 @@ class Playlist(Page):
             finally:
                 os.remove(path)
 
-    async def popElementAsync(self, start, stop):
+    def popElementsAsync(self):
         assert self.current is not None
-        raise Exception("DEPRECATED! TODO!")
-        log = self.main.broadcast(f"(playlist->popSelected) removing element from playlist...")
-        listlib = await self.sourcelib.processor.getLibAsync(log, self.current)
-        await self.sourcelib.processor.removeElement(log, listlib, [pe])
+        if self.anchor is None: return VimLike.Parser.Error(["err: no anchor!"])
+        pe = self.selected
+        anch = self.anchor
+        span = pe.index - anch if pe else self.scroll.size+1 - anch
+        return VimLike.Parser.Confirm(
+            f"remove {span} elements below (excluding) i" + str(pe.index if pe else self.scroll.size+1)
+                + "? this cannot be undone!",
+            then=lambda:
+                self.main.runAsync(self.sourcelib.processor.removeElements(
+                    self.main.broadcast("(playlist->popElements) removing elements"), self.current, anch, span)))
 
     def startRename(self, pe):
         log = self.main.broadcast(f"(playlist->rename) preparing rename")
@@ -1289,7 +1289,7 @@ class Playlist(Page):
         pe.lib.name = newname
         pe.lib.share.body.text = newname
         pe.lib.share.draw()
-    async def newElementAsync(self, kindclass):  # TODO: move out of playlist class
+    async def newElementAsync(self, kindclass):  # TODO: turn into 'addNewToClipboard' and move out of playlist class
         assert self.current is not None
         log = self.main.broadcast(f"(playlist->new) creating new element")
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
@@ -1684,7 +1684,7 @@ class KadProcessor:
         if rearrange:
             self.cachedict.pop(str(listlib.uuid) + "::elements", None)
             log(f"rearrange required; invalidated cached elements too")
-        self.main.refreshSync(log, Playlist)
+        self.main.refreshSync(log, Playlist)  # TODO: update only relevant playlist (listlib)!
 
     async def updateCounterTrans(self, log, listlib):  # this must be called in a transaction to make sure playlists aren't mutually modified
         log = log(f"(lib->updateCounterTrans) updating counter of playlist {listlib.uuid.hex()}")
@@ -1707,24 +1707,30 @@ class KadProcessor:
             log(f"pushed modification timestamp of author {listdata.listauth.hex()} into {BtI(countb)}")
         return listdata, countb
 
-    async def removeElement(self, log, listlib, peList):
-        log = log(f"(lib->removeElement) removing {len(peList)} element(s)")
-        async with self.sourcelib.clog.batch(log):  # update element
+    async def removeElements(self, log, listuuid, index, span):
+        async with self.sourcelib.clog.batch(log):  # update element (makes the operation atomic across the library)
+            listlib = await self.sourcelib.processor.getLibAsync(log, listuuid)
             listdata, _ = await self.updateCounterTrans(log, listlib)
-            for pe in peList:
-                offset = listdata.listoffset + (pe.index-1)*EList.BytesPerRow
-                rowb = await self.sourcelib.readAt(listlib.kind.n4o, offset, EList.BytesPerRow)
-                if rowb != pe.rowb:
-                    log(f"Element was not deleted because cache does not match persisted storage. Reload and try again.", error=True)
-                    continue
-
-                await self.sourcelib.shiftAt(listlib.kind.n4o, offset, EList.BytesPerRow)
-                # clear cached playlist to force reload
-                log(f"removed element at i{pe.index}")
-            self.invalidate(log, listlib, rearrange=True)
+            
+            firstoffset = listdata.listoffset + (index-1)*EList.BytesPerRow
+            nextoffset = firstoffset + EList.BytesPerRow*span
+            # TODO: can we bring back safe deletions?
+            #if len(peList) == 0: raise Exception("Remove called on empty range!")
+            #firstoffset = nextoffset = listdata.listoffset + (peList[0].index-1)*EList.BytesPerRow
+            #for pe in peList:  # verify cache and persisted data match
+            #    if nextoffset != listdata.listoffset + (pe.index-1)*EList.BytesPerRow:
+            #        log(f"Error: element range is not contiguous!", error=True)
+            #        return
+            #    if pe.rowb != await self.sourcelib.readAt(listlib.kind.n4o, nextoffset, EList.BytesPerRow):
+            #        log(f"Error: element does not match cached version! Reload and try again.", error=True)
+            #        return
+            #    nextoffset += EList.BytesPerRow
+            await self.sourcelib.shiftAt(listlib.kind.n4o, firstoffset, nextoffset - firstoffset)  # remove whole range
+            log(f"(lib->removeElements) removed {span} elements; reloading")
+            self.invalidate(log, listlib, rearrange=True)  # clear cached playlist to force reload
 
     async def addToPlaylist(self, log, listlib, euuid):
-        async with self.sourcelib.clog.batch(log):  # update element
+        async with self.sourcelib.clog.batch(log):  # update element (makes the operation atomic across the library)
             listdata, countb = await self.updateCounterTrans(log, listlib)
             byteseq = euuid + listdata.listauth + countb
             assert (len(byteseq) == EList.BytesPerRow)

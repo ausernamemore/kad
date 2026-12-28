@@ -986,6 +986,9 @@ class Playlist(Page):
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.updateAnchor(self.selected)),
             's': ("clipboard options", VimLike.Parser.Choice({
+                'v': ("paste all from clipboard (not in order)", lambda:
+                    VimLike.Parser.Confirm(f"confirm (add {len(Playlist.clipboard)} elements)", then=lambda:
+                        self.main.runAsync(self.dumpClipboardAsync()))),
                 'a': ("copy all anchored elements", lambda:
                     VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
                     self.main.runAsync(self.addAnchorToClipboardAsync(self.anchor, self.selected))),
@@ -1017,10 +1020,6 @@ class Playlist(Page):
                     self.main.runAsync(self.playSelectedAsync(True)))
             })),
             '+': ("add elements to current playlist", VimLike.Parser.Choice({
-                'v': ("paste all from clipboard (not in order)", lambda:
-                    VimLike.Parser.Confirm(f"confirm (add {len(Playlist.clipboard)} elements)", then=lambda:
-                        self.main.runAsync(self.dumpClipboardAsync()))),
-
                 's': ("new song element", VimLike.Parser.Confirm("confirm", lambda:
                     self.main.runAsync(self.newElementAsync(ESong)))),
                 'l': ("new playlist element", VimLike.Parser.Confirm("confirm", lambda:

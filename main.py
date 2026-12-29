@@ -1260,7 +1260,7 @@ class Playlist(Page):
         assert self.current is not None
         if not self.anchor: return VimLike.Parser.Error(["err: no anchor!"])
         pl, start, stop = self.current, self.cursor(), self.anchor+1
-        return VimLike.Parser.Confirm(f"remove i{start} up to (and excluding) i{stop}? this cannot be undone!",
+        return VimLike.Parser.Confirm(f"remove i{start} up to (but excluding) i{stop}? this cannot be undone!",
             then=lambda:
                 self.main.runAsync(self.sourcelib.processor.removeElements(
                     log("(playlist->popElements) removing elements"), pl, start, stop - start)))

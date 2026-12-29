@@ -8,6 +8,7 @@ import subprocess
     # Mitigate atomicity constraint -> make upper bits of btype random as to avoid collisions
         # Or add 1 more byte and make that one random, leaving the other one for element type
 
+EDITOR = 'gedit'
 EMPTY = Text("")
 
 class Playback:
@@ -517,8 +518,7 @@ class Networking:
     @staticmethod
     async def GoOnlineAsync(main, port=5000):
         if Networking.Server is not None:
-            main.broadcast(f"(network) a server is already running", error=True)
-            return
+            raise Exception("A server is already running!")
         async def handle_client(reader, writer):
             await Networking.HandleClient(main, reader, writer)
         Networking.Server = await asyncio.start_server(handle_client, "0.0.0.0", port)
@@ -633,7 +633,7 @@ class Logbox(Page):
         res = "<??>"
         try:
             res = str(eval(exp))
-        except Exception as e:
+        except:
             res = traceback.format_exc()
         finally:
             self.broadcast(res)
@@ -733,8 +733,7 @@ class Lyrics(Page):
             'x': ("delete these lyrics",
                 VimLike.Parser.Confirm("confirm removal? this cannot be undone!", then=lambda:
                     self.main.runAsync(self.removeLRCAsync()))),
-            'e': ("edit on text editor", lambda:
-                self.main.runAsync(self.openOnEditor())),
+            'e': ("edit on text editor", self.openOnEditor),
             's': ("sync lyrics to song", self.beginsync),
             'k': ("toggle solfeo", lambda:
                 self.main.runAsync(self.refreshAsync(self.main.broadcast, solfeo=not self.current.solfeo)))
@@ -748,9 +747,7 @@ class Lyrics(Page):
     def searchLRC(self, searchterm):
         log = self.main.broadcast("(searchLRC) fetching online lyrics...")
         new = self.main.newWindow(Static(self, title="Loading...", getparser=lambda entry:
-            VimLike.Parser.Error(["err: no entry selected"]) if entry is None
-            else VimLike.Parser.Confirm("apply this entry to playing element? (this will overwrite the current source!)", then=lambda:
-                self.main.runAsync(self.applyLRC(entry), context=log))))
+            VimLike.Parser.Error(["err: no entry selected"]) if entry is None else self.applyLRC(log, entry)))
         self.main.runAsync(self.collectLRCAsync(log, new, searchterm), context=log)
     async def collectLRCAsync(self, log, new, searchterm):
         try:
@@ -777,35 +774,41 @@ class Lyrics(Page):
                             entry.lrc = k['plainLyrics']
                             new.addEntry(entry)
                     new.setTitle(f"{len(new.contents)} results found")
-        except Exception as e:
-            new.setTitle(f"An error occurred fetching lyrics!")
-            raise e
-    async def applyLRC(self, entry):
-        log = self.main.broadcast("(applyLRC) updating LRC source")
-        if self.main.playback.metadata is None:
-            log(f"no element playing; nothing to sync!", error=True)
-            return
-        lib = self.main.playback.metadata.song
-        raw = entry.lrc if entry.synced else "".join(f"[00:00.00] {line}\n" for line in entry.lrc.splitlines())
-        await self.main.mainlib.updateSync(lib.kind.flrc, io.BytesIO(raw.encode('utf-8')), offset = 0, truncate=True)
-        await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
-        self.main.refreshSync(log, Lyrics)
+        except:
+            new.setTitle(f"An error occurred fetching lyrics! Check debugger for traceback")
+            raise
 
     def fetch(self, shown):  # return line, highlighted or not depending on sync and line timestamps
         line = self.current.lrcs[shown]
         return line.styled if self.scroll.pos >= shown else line.unreached
 
-    async def openOnEditor(self):
-        if self.current.lib is None: return VimLike.Parser.Error(["err: no playing song to edit lyrics from"])
-        rp = self.main.mainlib.realpath(self.current.lib.kind.flrc)
-        if rp is None: return VimLike.Parser.Error(["err: can only edit local songs"])
-        log = self.main.broadcast("(lrc->openOnEditor) updating lrc timestamp")
-        await self.current.lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
-        self.main.runAsync(asyncio.create_subprocess_exec(
-            "gedit", rp,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL), context=log)
+    def applyLRC(self, log, entry):
+        if self.main.playback.metadata is None:
+            return VimLike.Parser.Error(["no element playing; nothing to sync!"])
+        lib = self.main.playback.metadata.song
+        async def helperAsync():
+            logAsync = log("(applyLRC) updating LRC source")
+            raw = entry.lrc if entry.synced else "".join(f"[00:00.00] {line}\n" for line in entry.lrc.splitlines())
+            await lib.kind.songCreateAsync(self.main.mainlib, log=logAsync, lrc=ctime())
+            await self.main.mainlib.updateSync(lib.kind.flrc, io.BytesIO(raw.encode('utf-8')), offset = 0, truncate=True)
+            self.main.refreshSync(logAsync, Lyrics)
+        return VimLike.Parser.Confirm(f"apply source to '{lib.name}'? this will overwrite the current source!", then=lambda:
+            self.main.runAsync(helperAsync(), context=log))
+
+    def openOnEditor(self):
+        if (lib := self.current.lib) is None:
+            return VimLike.Parser.Error(["err: no playing song to edit lyrics from"])
+        if (rp := self.main.mainlib.realpath(lib.kind.flrc)) is None:
+            return VimLike.Parser.Error(["err: can only edit lyrics on a local library!"])
+        log = self.main.broadcast(f"(lrc->openOnEditor) opening lyrics through '{EDITOR}'")
+        async def helperAsync():
+            await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
+            await asyncio.create_subprocess_exec(
+                EDITOR, rp,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+        self.main.runAsync(helperAsync(), context=log)
 
     def lrcstep(self, elapsed):
         if self.onSync or not self.current.lrcs: return  # auto-scrolling doesn't apply
@@ -1080,9 +1083,9 @@ class Playlist(Page):
             log(f"found size of playlist {uuid.hex()} to be {size} elements")
             breadcrumb = f"{size} element(s) in " + breadcrumb
 
-        except Exception as e:
+        except:
             self.wrapper.swap(Playlist.Failed)
-            log(traceback.format_exc(), error=True)
+            raise
 
         else:  # atomic update (no awaits in between) so scroll doesn't get half-states
             self.widget.title = breadcrumb
@@ -1239,12 +1242,10 @@ class Playlist(Page):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        
         async def stream_output(stream, isError):
             while (line := await stream.readline()):
                 text = line.decode(errors="replace")
                 log(text.strip(), error=isError)
-
         await asyncio.gather(
             stream_output(process.stdout, False),
             stream_output(process.stderr, True)
@@ -1252,12 +1253,12 @@ class Playlist(Page):
         return_code = await process.wait()
         if process.returncode != 0:
             log(f"failed to download {pe.lib.name}!", error=True)
-        else:
-            # note: 'try' used here to make sure temp file is deleted even if something goes wrong
-            try:
-                await self.copySong(log, pe, path)
-            finally:
-                os.remove(path)
+            return
+        # note: 'try' used here to make sure temp file is deleted even if something goes wrong
+        try:
+            await self.copySong(log, pe, path)
+        finally:
+            os.remove(path)
 
     def popElementsAsync(self):
         assert self.current is not None
@@ -1377,8 +1378,7 @@ class LibraryPlaylist(Playlist):
                 "targets (compose with spaces) (special ones: \\err, \\lrc, \\uuid[], \\auth[])", lambda s:
                     self.main.runAsync(self.searchAsync(s)))),
             'u': ("find by uuid", VimLike.Parser.String(
-                "uuid to search", lambda ts:
-                    self.main.runAsync(self.gotoUuidAsync(ts)))),
+                "uuid to search", self.gotoUUID)),
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.toggleOnClipboard(self.selected)),
@@ -1399,13 +1399,15 @@ class LibraryPlaylist(Playlist):
             }))
         })
 
-    async def gotoUuidAsync(self, target):  # binary search on UUID
-        log = self.main.broadcast(f"(playlist->findUuid) searching for uuid target {target}")
+    def gotoUUID(self, ts):
         try:
-            uuid = bytes.fromhex(target)
-        except:
-            log(f"invalid uuid string '{target}'", error=True)
-            return
+            uuid = bytes.fromhex(ts)
+        except ValueError:
+            return VimLike.Parser.Error([f"invalid uuid string '{ts}'"])
+        else:
+            self.main.runAsync(self.gotoUuidAsync(uuid))
+    async def gotoUuidAsync(self, uuid):  # binary search on UUID
+        log = self.main.broadcast(f"(playlist->findUuid) searching for uuid target {uuid.hex()}")
         async with self.sourcelib.clog.batch(log):
             tMax = await self.sourcelib.clog.getRows()
         tMin = 0  # newest valid candidate so far (0 if none found yet)
@@ -1473,7 +1475,7 @@ class Main:
         async def runtask():
             try:
                 await cor
-            except Exception as e:
+            except:
                 (context or self.broadcast)(traceback.format_exc(), error=True)
             finally:
                 if callback: callback()
@@ -1529,8 +1531,9 @@ class Main:
         try:
             p = Playlist(self, self.mainlib)
             await p.pushHome()
-        except NoHome:
-            self.broadcast("A home playlist could not be loaded. Try opening the library to inspect its contents", error=True)
+        except:
+            log = self.broadcast("A home playlist could not be loaded (traceback shown below)", error=True)
+            log(traceback.format_exc(), error=True)
         else:
             self.newWindow(p)
 

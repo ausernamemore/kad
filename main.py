@@ -1006,13 +1006,13 @@ class Playlist(Page):
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 VimLike.Parser.Choice({
                 'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.main.broadcast, self.selected)),
+                'x': ("delete contents from library", lambda:
+                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
+                        self.main.runAsync(self.freeAsync(self.main.broadcast, pe)))),
                 'y': ("download from web", lambda:
                     VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("link", lambda link, pe=self.selected:
                         self.main.runAsync(self.downloadAsync(self.main.broadcast, pe, link)))),
-                'x': ("delete data from library", lambda:
-                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
-                        self.main.runAsync(self.freeAsync(self.main.broadcast, pe)))),
                 'c': ("copy from a local file", 
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("raw path", lambda path, pe=self.selected:
@@ -1322,7 +1322,7 @@ class Playlist(Page):
         return uuid
     def clearClipboard(self):
         while self.popClipboard(): pass
-    async def dumpClipboardAsync(log, self):
+    async def dumpClipboardAsync(self, log):
         assert self.current is not None
         log = log(f"(playlist->dumpClipboard) adding {len(Playlist.clipboard)} elements from clipboard...")
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
@@ -1395,6 +1395,24 @@ class LibraryPlaylist(Playlist):
                 'x': ("clear", self.clearClipboard),
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
                     self.main.runAsync(self.bumpClipboardAsync(self.main.broadcast))))
+            })),
+            'e': ("element options", lambda:
+                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
+                VimLike.Parser.Choice({
+                'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.main.broadcast, self.selected)),
+                'x': ("delete contents from library", lambda:
+                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
+                        self.main.runAsync(self.freeAsync(self.main.broadcast, pe)))),
+                'y': ("download from web", lambda:
+                    VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
+                    VimLike.Parser.String("link", lambda link, pe=self.selected:
+                        self.main.runAsync(self.downloadAsync(self.main.broadcast, pe, link)))),
+                'c': ("copy from a local file",
+                    VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
+                    VimLike.Parser.String("raw path", lambda path, pe=self.selected:
+                        self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
+                'u': ("show debug information", lambda:
+                    self.main.runAsync(self.inspectAsync(self.main.broadcast, self.selected)))
             })),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:

@@ -1057,7 +1057,7 @@ class Playlist(Page):
     async def pushAsync(self, uuid, index=None):
         async with self.navlock:
             if self.current:
-                self.tracked.append((self.current, self.scroll.size - self.scroll.pos))
+                self.tracked.append((self.current, self.cursor()))
             log = self.main.broadcast(f"(playlist->navigation) descending into {uuid.hex()}")
             await self.setlistAsyncLocked(log, uuid, index)
     async def popAsync(self):
@@ -1068,7 +1068,7 @@ class Playlist(Page):
             await self.setlistAsyncLocked(log, uuid, pos)
     async def refreshAsync(self, log):
         async with self.navlock:
-            await self.setlistAsyncLocked(log, self.current, self.scroll.size - self.scroll.pos)
+            await self.setlistAsyncLocked(log, self.current, self.cursor())
     async def setlistAsyncLocked(self, log, uuid, index):  # NOTE: should only be called with navlock
         self.wrapper.swap(Playlist.Refreshing)
         log = log(f"(playlist->setlist) loading playlist data")
@@ -1100,16 +1100,14 @@ class Playlist(Page):
             self.updateSelected()
             self.wrapper.swap(self.scroll)
 
-    def cursor(self): return self.scroll.size - self.scroll.pos
+    def cursor(self): return self.scroll.size - self.scroll.pos  # pos==-1 means top (dummy) row; returns size+1 if so
     def updateSelected(self):
         if self.anchor and self.anchor < self.cursor():
             self.anchor = 0  # cancel anchoring if scroll goes pass it
-            self.scroll.draw()
-        if self.scroll.onScroll():
+        self.selected = None
+        if self.scroll.onScroll():  # still in scroll -> get next one
             self.main.runAsync(self.updateSelectedAsync(self.main.broadcast, self.current, self.cursor()))
-        else:  # none selected
-            self.selected = None
-            self.scroll.draw()
+        self.scroll.draw()
     async def updateSelectedAsync(self, log, pl, index):
         pe = await self.sourcelib.processor.getPeAsync(log, pl, index)
         if pe is None:
@@ -1133,7 +1131,7 @@ class Playlist(Page):
         log = log(f"(playlist->search) searching for target: {words}")
         pl = self.current
         targets = words.lower().split()
-        for index in range(self.scroll.size - self.scroll.pos - 1, 0, -1):
+        for index in range(self.cursor() - 1, 0, -1):
             self.scroll.scrollDown()
             await asyncio.gather(
                 asyncio.sleep(0.001),  # sleep 1ms between elements to allow screen to respond
@@ -1200,7 +1198,7 @@ class Playlist(Page):
             (self.main.playback.randomseed or int(time.time())) if isRandomMode else None)
         log = log(f"(playlist->playSelected) playing selected element")
         if not self.scroll.onScroll(): return None
-        await self.main.playback.playAsync(log, self.current, self.scroll.size - self.scroll.pos)
+        await self.main.playback.playAsync(log, self.current, self.cursor())
     async def freeAsync(self, log, pe):
         log = log(f"(playlist->free) removing contents of '{pe.lib.name}'")
         await pe.lib.kind.deleteContents(self.sourcelib, log)
@@ -1441,11 +1439,12 @@ class LibraryPlaylist(Playlist):
 
     async def refreshAsync(self, log):
         self.wrapper.swap(Playlist.Refreshing)
+        index = self.cursor() if self.scroll.size > 0 else None
         async with self.sourcelib.clog.batch(log):
             size = await self.sourcelib.clog.getRows()
         # atomic update (no awaits in between) so scroll doesn't get half-states
         self.scroll.size = size
-        self.scroll.scrollSet()
+        self.scroll.scrollSet(-1 if index is None else max(-1, self.scroll.size - index))
         self.updateSelected()
         self.wrapper.swap(self.scroll)
 

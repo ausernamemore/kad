@@ -735,7 +735,7 @@ class Lyrics(Page):
                 VimLike.Parser.String("search query", lambda s: self.searchLRC(self.main.broadcast, s))),
             'x': ("delete these lyrics",
                 VimLike.Parser.Confirm("confirm removal? this cannot be undone!", then=lambda:
-                    self.main.runAsync(self.removeLRCAsync()))),
+                    self.main.runAsync(self.removeLRCAsync(self.main.broadcast)))),
             'e': ("edit on text editor", lambda: self.openOnEditor(self.main.broadcast)),
             's': ("sync lyrics to song", lambda: self.beginsync(self.main.broadcast)),
             'k': ("toggle solfeo", lambda:
@@ -743,9 +743,11 @@ class Lyrics(Page):
         })
         self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc) started lyrics tab")))
 
-    async def removeLRCAsync(self):
+    async def removeLRCAsync(self, log):
+        log = log(f"(lrc->remove) deleting lyric source")
         if self.current.lib is None: return  # no song playing
         await self.main.mainlib.fileClear(self.current.lib.kind.flrc)
+        self.main.refreshSync(log, Lyrics)
 
     def searchLRC(self, log, searchterm):
         log = log("(searchLRC) fetching online lyrics...")
@@ -1381,7 +1383,7 @@ class LibraryPlaylist(Playlist):
                 "targets (compose with spaces) (special ones: \\err, \\lrc, \\uuid[], \\auth[])", lambda s:
                     self.main.runAsync(self.searchAsync(self.main.broadcast, s)))),
             'u': ("find by uuid", VimLike.Parser.String(
-                "uuid to search", lambda: self.gotoUUID(self.main.broadcast))),
+                "uuid to search", lambda s: self.gotoUUID(self.main.broadcast, s))),
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.toggleOnClipboard(self.selected)),

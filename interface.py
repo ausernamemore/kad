@@ -179,7 +179,7 @@ class Clog:  # Fenwick tree storing XOR aggregates of entries to efficiently det
 
     async def getRows(self):
         self.protected()
-        return (await self.libobj.getbytes('clog'))//Clog.BytesPerRow 
+        return (await self.libobj.getbytes('clog'))//Clog.BytesPerRow
 
     class ElementNotFound(Exception): pass
     async def getPos(self, uuid):  # returns the fenwick_index of a given uuid
@@ -538,7 +538,7 @@ class LibObjLocal(LibObj):
                 while lo <= hi:
                     mid = (lo + hi) // 2
                     pos = rowsize*mid + baseOffset
-                    
+
                     # read header at position
                     fileSync.seek(pos)
                     header = fileSync.read(headersize)
@@ -647,7 +647,7 @@ class LibObjRemote(LibObj):
             self.writer.write(qid + ItB(Library.BytesHeader, len(b)) + b)
             await self.writer.drain()
 
-        # now, after releasing the lock, we'll just wait for the reply to arrive    
+        # now, after releasing the lock, we'll just wait for the reply to arrive
         if hook is None:  # future query -> await and return response
             response = await self.pending[qid]
             if not allowEmpty:

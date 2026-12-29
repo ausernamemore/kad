@@ -370,7 +370,7 @@ class Screen:
     async def mainloop(self, appInit):
         self.main = await appInit(self)
         self.setNewSize()
-        
+
         while True:
             if self.panics: raise self.panics
             if self.beat: self.beat()

@@ -198,7 +198,7 @@ class EList(Element):
                         break
                     auths.append(auth)
                     sessions.append(auth + counter)
-                
+
                 if owner != EList.NoneAuth and owner in auths:
                     meta = sessions.pop(auths.index(owner))
                 else:

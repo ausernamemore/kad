@@ -117,7 +117,7 @@ class Playback:
         if self.metadata.length is None:
             # wait 1 second before fetching length (weird stuff happens otherwise)
             if self.player.get_state() == self.vlc.State.Playing and time.time() > self.metadata.elapsed + 1:
-                self.metadata.length = self.player.get_length() 
+                self.metadata.length = self.player.get_length()
 
         elapsed = self.player.get_time()
         portion = self.player.get_position()
@@ -439,7 +439,7 @@ class MergeWindow(Page):
 
         # Element-specific synchronisation
         try:
-            await kind.synchronise(getlog, isApproved, tracked, self.lib1, self.lib2)        
+            await kind.synchronise(getlog, isApproved, tracked, self.lib1, self.lib2)
         except Exception as e:
             isApproved("!", str(e))
             #getlog()(traceback.format_exc(), error=True)
@@ -963,7 +963,7 @@ class Playlist(Page):
 
     clipboard = set()  # global to all Playlist instances!
 
-    def __init__(self, main, sourcelib): 
+    def __init__(self, main, sourcelib):
         self.main = main
         self.sourcelib = sourcelib
         self.scroll = List(self.fetch, 0)
@@ -1013,7 +1013,7 @@ class Playlist(Page):
                     VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("link", lambda link, pe=self.selected:
                         self.main.runAsync(self.downloadAsync(self.main.broadcast, pe, link)))),
-                'c': ("copy from a local file", 
+                'c': ("copy from a local file",
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("raw path", lambda path, pe=self.selected:
                         self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
@@ -1148,7 +1148,7 @@ class Playlist(Page):
             name = pe.lib.name.lower().replace(' ', '') if hasattr(pe.lib, 'name') else ""
             for target in targets:
                 invert = True
-                if target[0] == "!":    
+                if target[0] == "!":
                     invert = False
                     target = target[1:]
                 if invert != (target == '\\err' and isinstance(pe.lib.kind, ESong) and (not await self.sourcelib.fileExists(pe.lib.kind.fsong))

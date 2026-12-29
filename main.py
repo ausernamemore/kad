@@ -732,7 +732,7 @@ class Lyrics(Page):
             '-': ("change key down a semitone", lambda:
                 self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->keyDown)"), key=self.current.key-1))),
             'b': ("search for lyrics online (provided by lrclib.net)",
-                VimLike.Parser.String("search query", lambda: self.searchLRC(self.main.broadcast))),
+                VimLike.Parser.String("search query", lambda s: self.searchLRC(self.main.broadcast, s))),
             'x': ("delete these lyrics",
                 VimLike.Parser.Confirm("confirm removal? this cannot be undone!", then=lambda:
                     self.main.runAsync(self.removeLRCAsync()))),

@@ -1220,7 +1220,7 @@ class Playlist(Page):
             await self.sourcelib.updateSync(pe.lib.kind.fsong, source, offset = 0, truncate=True)
         await pe.lib.kind.songCreateAsync(self.sourcelib, log=log, song=ctime())
         size = await self.sourcelib.getbytes(pe.lib.kind.fsong)
-        logCopy(f"copied '{pe.lib.name}' with size of {size // 1024} KiB")
+        log(f"copied '{pe.lib.name}' with size of {size // 1024} KiB")
         pe.lib.sid = "PE:Song"
         if pe.lib.share.body.sid != "PE:InClipboard": pe.lib.share.body.sid = "PE:Song"
         pe.lib.share.draw()

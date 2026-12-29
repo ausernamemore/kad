@@ -112,7 +112,7 @@ class Playback:
             self.player.audio_set_mute(False)
             self.player.audio_set_volume(self.volume)
 
-    def beat(self):
+    def beat(self, log):
         if not self.metadata: return
         if self.metadata.length is None:
             # wait 1 second before fetching length (weird stuff happens otherwise)
@@ -137,12 +137,12 @@ class Playback:
                     i.page.lrcstep(elapsed)
 
         if self.player.get_state() == self.vlc.State.Ended:  # music finished
-            self.skip(history=True)
+            self.skip(log, history=True)
 
-    def skip(self, backwards=False, history=False):
+    def skip(self, log, backwards=False, history=False):
         if not (meta := self.metadata): return
         self.stop()
-        log = self.main.broadcast(f"(playback->skip) fetching next element to play")
+        log = log(f"(playback->skip) fetching next element to play")
         self.main.runAsync(self.skipAsync(log, meta, backwards, history), context=log)
     async def skipAsync(self, log, meta, backwards, history):
         if history:  # add just-played song to history playlist
@@ -323,10 +323,10 @@ class MergeWindow(Page):
             })),
             "c": ("run discovery, performing approved actions", lambda:
                 VimLike.Parser.Confirm(f"{len(self.mergevectors)} merging actions will be performed! confirm?", then=lambda:
-                    self.main.runAsync(self.performAsync()))),
+                    self.main.runAsync(self.performAsync(self.main.broadcast)))),
             "x": ("run discovery, excluding found differences",
                 VimLike.Parser.Confirm("are you sure? all discovered mismatches will be ignored until further changes!", then=lambda:
-                    self.main.runAsync(self.excludeAsync()))),
+                    self.main.runAsync(self.excludeAsync(self.main.broadcast)))),
             "i": ("inspect this library", lambda:
                 self.main.runAsync(self.main.newWindow(LibraryPlaylist(self.main, self.lib2))
                     .refreshAsync(self.main.broadcast(f"inspecting {self.lib2.displayName}..."))))
@@ -362,19 +362,20 @@ class MergeWindow(Page):
                     logCorrected = getlog()(f"corrected clog entries for up-to-date/excluded element {uuid.hex()}")
                     await self.lib2.clog.bump(logCorrected, uuid, token=tokenUnion)
 
-    async def discovery(self):
+    async def discovery(self, log):
         self.difflist = []
         self.wrapper.swap(MergeWindow.WORKING)
         if Playlist.clipboard:
-            log = self.main.broadcast(f"(sync->discovery) collecting selected elements...")
+            log(f"(sync->discovery) collecting selected elements...")
             candidates = Playlist.clipboard.copy()
         else:
-            log = self.main.broadcast(f"(sync->discovery) collecting differing elements...")
+            log(f"(sync->discovery) collecting differing elements...")
             candidates = await Clog.fastdiff(log, self.lib1, self.lib2)
-        return log, candidates
+        return candidates
 
-    async def excludeAsync(self):
-        log, candidates = await self.discovery()
+    async def excludeAsync(self, log):
+        log = log(f"(sync->exclude) performing exclusions")
+        candidates = await self.discovery(log)
         logCmp = log(f"correcting versions...")
         logCnt = log(f"discovering... ({len(candidates)} candidates)", limit=1)
         exclusion = SimpleNamespace(notUPD=False, modified1=False, modified2=False)
@@ -445,8 +446,9 @@ class MergeWindow(Page):
 
         await self.mergeVersion(getlog, uuid, tracked)
 
-    async def performAsync(self):
-        log, candidates = await self.discovery()
+    async def performAsync(self, log):
+        log = log(f"(sync->perform) performing actions")
+        candidates = await self.discovery(log)
         logCmp = log(f"merging elements ({MergeWindow.MAXWORKERS} at a time)...")
         logCnt = log(f"discovering... ({len(candidates)} candidates)", limit=1)
         async with self.lib1.clog.batch(log), self.lib2.clog.batch(log):
@@ -681,14 +683,14 @@ class Lyrics(Page):
             return Lyrics.Pattern.sub(shift, line)
         return line
 
-    def beginsync(self):
+    def beginsync(self, log):
         if not self.current.lrcs:
             return VimLike.Parser.Error(["err: no lrc available!"])
         if self.current.lib is None:
             return VimLike.Parser.Error(["err: no lrc active!"])
         if self.onSync:
             self.onSync.hook.fail(Exception("LRC sync aborted; no changes made!"))  # cancel current sync
-        log = self.main.broadcast(f"(lrc->synctool) syncing lrc...")
+        log = log(f"(lrc->synctool) launched syncing tool")
         self.onSync = SimpleNamespace(hook = Hook(), index = 0, lib = self.current.lib, log = log)
         self.main.runAsync(self.writebufferAsync(self.onSync), context=log)
         self.scroll.scrollSet()
@@ -723,29 +725,30 @@ class Lyrics(Page):
         self.widget = Box(self.scroll, title="LRC")
         self.widget.page = self
         self.pageparser = VimLike.Parser.Choice({
-            'r': ("reload lyrics", lambda: self.main.runAsync(self.refreshAsync(self.main.broadcast))),
+            'r': ("reload lyrics", lambda:
+                self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->reload) forced reload")))),
             '+': ("change key up a semitone", lambda:
-                self.main.runAsync(self.refreshAsync(self.main.broadcast, key=self.current.key+1))),
+                self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->keyUp)"), key=self.current.key+1))),
             '-': ("change key down a semitone", lambda:
-                self.main.runAsync(self.refreshAsync(self.main.broadcast, key=self.current.key-1))),
+                self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->keyDown)"), key=self.current.key-1))),
             'b': ("search for lyrics online (provided by lrclib.net)",
-                VimLike.Parser.String("search query", self.searchLRC)),
+                VimLike.Parser.String("search query", lambda: self.searchLRC(self.main.broadcast))),
             'x': ("delete these lyrics",
                 VimLike.Parser.Confirm("confirm removal? this cannot be undone!", then=lambda:
                     self.main.runAsync(self.removeLRCAsync()))),
-            'e': ("edit on text editor", self.openOnEditor),
-            's': ("sync lyrics to song", self.beginsync),
+            'e': ("edit on text editor", lambda: self.openOnEditor(self.main.broadcast)),
+            's': ("sync lyrics to song", lambda: self.beginsync(self.main.broadcast)),
             'k': ("toggle solfeo", lambda:
-                self.main.runAsync(self.refreshAsync(self.main.broadcast, solfeo=not self.current.solfeo)))
+                self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->solfeo)"), solfeo=not self.current.solfeo)))
         })
-        self.main.runAsync(self.refreshAsync(self.main.broadcast))
+        self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc) started lyrics tab")))
 
     async def removeLRCAsync(self):
         if self.current.lib is None: return  # no song playing
         await self.main.mainlib.fileClear(self.current.lib.kind.flrc)
 
-    def searchLRC(self, searchterm):
-        log = self.main.broadcast("(searchLRC) fetching online lyrics...")
+    def searchLRC(self, log, searchterm):
+        log = log("(searchLRC) fetching online lyrics...")
         new = self.main.newWindow(Static(self, title="Loading...", getparser=lambda entry:
             VimLike.Parser.Error(["err: no entry selected"]) if entry is None else self.applyLRC(log, entry)))
         self.main.runAsync(self.collectLRCAsync(log, new, searchterm), context=log)
@@ -795,12 +798,12 @@ class Lyrics(Page):
         return VimLike.Parser.Confirm(f"apply source to '{lib.name}'? this will overwrite the current source!", then=lambda:
             self.main.runAsync(helperAsync(), context=log))
 
-    def openOnEditor(self):
+    def openOnEditor(self, log):
         if (lib := self.current.lib) is None:
             return VimLike.Parser.Error(["err: no playing song to edit lyrics from"])
         if (rp := self.main.mainlib.realpath(lib.kind.flrc)) is None:
             return VimLike.Parser.Error(["err: can only edit lyrics on a local library!"])
-        log = self.main.broadcast(f"(lrc->openOnEditor) opening lyrics through '{EDITOR}'")
+        log = log(f"(lrc->openOnEditor) opening lyrics through '{EDITOR}'")
         async def helperAsync():
             await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
             await asyncio.create_subprocess_exec(
@@ -978,10 +981,10 @@ class Playlist(Page):
             'i': ("seek to index", VimLike.Parser.Digit("index to seek", self.seekToId)),
             'f': ("search", VimLike.Parser.String(
                 "targets (compose with spaces) (special ones: \\err, \\lrc, \\uuid[], \\auth[])", lambda s:
-                    self.main.runAsync(self.searchAsync(s)))),
+                    self.main.runAsync(self.searchAsync(self.main.broadcast, s)))),
             'd': ("find by date", ParseDate(
                 "date cap (find latest older than it)", lambda ts:
-                    self.main.runAsync(self.gotoLatestAsync(ts)))),
+                    self.main.runAsync(self.gotoLatestAsync(self.main.broadcast, ts)))),
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.toggleOnClipboard(self.selected)),
@@ -991,53 +994,54 @@ class Playlist(Page):
             's': ("clipboard options", VimLike.Parser.Choice({
                 'v': ("paste all from clipboard (not in order)", lambda:
                     VimLike.Parser.Confirm(f"confirm (add {len(Playlist.clipboard)} elements)", then=lambda:
-                        self.main.runAsync(self.dumpClipboardAsync()))),
+                        self.main.runAsync(self.dumpClipboardAsync(self.main.broadcast)))),
                 'a': ("copy all anchored elements", lambda:
                     VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
-                    self.main.runAsync(self.addAnchorToClipboardAsync(self.anchor, self.selected))),
+                    self.main.runAsync(self.addAnchorToClipboardAsync(self.main.broadcast, self.anchor, self.selected))),
                 'x': ("clear", self.clearClipboard),
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
-                    self.main.runAsync(self.bumpClipboardAsync())))
+                    self.main.runAsync(self.bumpClipboardAsync(self.main.broadcast))))
             })),
             'e': ("element options", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 VimLike.Parser.Choice({
-                'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.selected)),
+                'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.main.broadcast, self.selected)),
                 'y': ("download from web", lambda:
                     VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("link", lambda link, pe=self.selected:
-                        self.main.runAsync(self.downloadAsync(pe, link)))),
+                        self.main.runAsync(self.downloadAsync(self.main.broadcast, pe, link)))),
                 'x': ("delete data from library", lambda:
                     VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
-                        self.main.runAsync(self.freeAsync(pe)))),
+                        self.main.runAsync(self.freeAsync(self.main.broadcast, pe)))),
                 'c': ("copy from a local file", 
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
                     VimLike.Parser.String("raw path", lambda path, pe=self.selected:
-                        self.main.runAsync(self.cloneAsync(pe, path)))),
-                'u': ("show debug information", lambda: self.main.runAsync(self.inspectAsync(self.selected)))
+                        self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
+                'u': ("show debug information", lambda:
+                    self.main.runAsync(self.inspectAsync(self.main.broadcast, self.selected)))
             })),
             'p': ("playback options", VimLike.Parser.Choice({
                 'p': ("play element (sequential)", lambda:
-                    self.main.runAsync(self.playSelectedAsync(False))),
+                    self.main.runAsync(self.playSelectedAsync(self.main.broadcast, False))),
                 'r': ("play element (shuffled)", lambda:
-                    self.main.runAsync(self.playSelectedAsync(True)))
+                    self.main.runAsync(self.playSelectedAsync(self.main.broadcast, True)))
             })),
             '+': ("add elements to current playlist", VimLike.Parser.Choice({
                 's': ("new song element", VimLike.Parser.Confirm("confirm", lambda:
-                    self.main.runAsync(self.newElementAsync(ESong)))),
+                    self.main.runAsync(self.newElementAsync(self.main.broadcast, ESong)))),
                 'l': ("new playlist element", VimLike.Parser.Confirm("confirm", lambda:
-                    self.main.runAsync(self.newElementAsync(EList))))
+                    self.main.runAsync(self.newElementAsync(self.main.broadcast, EList))))
             })),
-            '-': ("pop element from playlist", self.popElementsAsync),
+            '-': ("pop element from playlist", lambda: self.popElementsAsync(self.main.broadcast)),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
-                    self.main.runAsync(self.clearCache()))
+                    self.main.runAsync(self.clearCache(self.main.broadcast)))
             }))
         })
 
-    async def clearCache(self):  # clear cache
+    async def clearCache(self, log):  # clear cache
         self.sourcelib.processor.cachedict.clear()
-        log = self.main.broadcast(f"(playlist->clearCache) cache cleared")
+        log = log(f"(playlist->clearCache) cache cleared")
         self.main.refreshSync(log, Playlist)
 
     def fetch(self, shown):
@@ -1129,8 +1133,8 @@ class Playlist(Page):
         else:
             return VimLike.Parser.Error(["err: index is out of bounds! tip: use i0 to reach the top"])
         self.updateSelected()
-    async def searchAsync(self, words):
-        log = self.main.broadcast(f"(playlist->search) searching for target: {words}")
+    async def searchAsync(self, log, words):
+        log = log(f"(playlist->search) searching for target: {words}")
         pl = self.current
         targets = words.lower().split()
         for index in range(self.scroll.size - self.scroll.pos - 1, 0, -1):
@@ -1175,14 +1179,14 @@ class Playlist(Page):
             else:  # too recent (not a valid target); shrink length to exclude it and later ones
                 tMax = pe.index
 
-    async def gotoLatestAsync(self, ts):
-        log = self.main.broadcast(f"(playlist->findLatest) searching for date target {ts}")
+    async def gotoLatestAsync(self, log, ts):
+        log = log(f"(playlist->findLatest) searching for date target {ts}")
         pe = await Playlist.FindLatestAsync(self.sourcelib, self.current, log, ts)
         if pe is None: log(f"No match found!", error=True)
         else: self.seekToId(pe.index)
 
-    async def inspectAsync(self, pe):
-        log = self.main.broadcast(f"(playlist->inspect) fetching element data")
+    async def inspectAsync(self, log, pe):
+        log = log(f"(playlist->inspect) fetching element data")
         try:
             async with self.sourcelib.clog.transaction():
                 fenwick_index = await self.sourcelib.clog.getPos(pe.lib.uuid)
@@ -1194,40 +1198,36 @@ class Playlist(Page):
         log("local clog index: " + str(fenwick_index))
         log("UUID: " + pe.lib.uuid.hex())
         log("name: " + pe.lib.name)
-    async def playSelectedAsync(self, isRandomMode=False):
+    async def playSelectedAsync(self, log, isRandomMode=False):
         assert self.current is not None  # can only play inside a playlist
         self.main.playback.randomseed = (
             (self.main.playback.randomseed or int(time.time())) if isRandomMode else None)
-        log = self.main.broadcast(f"(playlist->playSelected) playing selected element")
+        log = log(f"(playlist->playSelected) playing selected element")
         if not self.scroll.onScroll(): return None
         await self.main.playback.playAsync(log, self.current, self.scroll.size - self.scroll.pos)
-    def openSelected(self):
-        if (pe := self.selected) is None: return VimLike.Parser.Error(["err: no element selected!"])
-        if not isinstance(pe.lib.kind, EList): return VimLike.Parser.Error(["err: can only open List elements"])
-        self.main.runAsync(self.pushAsync(pe.lib.uuid))
-    async def freeAsync(self, pe):
-        log = self.main.broadcast(f"(playlist->free) removing contents of '{pe.lib.name}'")
+    async def freeAsync(self, log, pe):
+        log = log(f"(playlist->free) removing contents of '{pe.lib.name}'")
         await pe.lib.kind.deleteContents(self.sourcelib, log)
         pe.lib.sid = "PE:Error"
         if pe.lib.share.body.sid != "PE:InClipboard": pe.lib.share.body.sid = "PE:Error"
         pe.lib.share.draw()
 
-    async def copySong(self, logCopy, pe, path):
+    async def copySong(self, log, pe, path):
         assert (isinstance(pe.lib.kind, ESong))
         with open(path, 'rb') as source:
             await self.sourcelib.updateSync(pe.lib.kind.fsong, source, offset = 0, truncate=True)
-        await pe.lib.kind.songCreateAsync(self.sourcelib, log=logCopy, song=ctime())
+        await pe.lib.kind.songCreateAsync(self.sourcelib, log=log, song=ctime())
         size = await self.sourcelib.getbytes(pe.lib.kind.fsong)
         logCopy(f"copied '{pe.lib.name}' with size of {size // 1024} KiB")
         pe.lib.sid = "PE:Song"
         if pe.lib.share.body.sid != "PE:InClipboard": pe.lib.share.body.sid = "PE:Song"
         pe.lib.share.draw()
-    async def cloneAsync(self, pe, path):
-        log = self.main.broadcast(f"(playlist->clone) copying song")
+    async def cloneAsync(self, log, pe, path):
+        log = log(f"(playlist->clone) copying song")
         assert isinstance(pe.lib.kind, ESong)
         await self.copySong(log, pe, path)
-    async def downloadAsync(self, pe, link):
-        log = self.main.broadcast(f"(playlist->download) downloading song")
+    async def downloadAsync(self, log, pe, link):
+        log = log(f"(playlist->download) downloading song")
         assert isinstance(pe.lib.kind, ESong)
 
         path = "ytdl_" + pe.lib.kind.fsong + ".m4a"
@@ -1260,7 +1260,7 @@ class Playlist(Page):
         finally:
             os.remove(path)
 
-    def popElementsAsync(self):
+    def popElementsAsync(self, log):
         assert self.current is not None
         if self.anchor is None: return VimLike.Parser.Error(["err: no anchor!"])
         pe = self.selected
@@ -1271,10 +1271,10 @@ class Playlist(Page):
                 + "? this cannot be undone!",
             then=lambda:
                 self.main.runAsync(self.sourcelib.processor.removeElements(
-                    self.main.broadcast("(playlist->popElements) removing elements"), self.current, anch, span)))
+                    log("(playlist->popElements) removing elements"), self.current, anch, span)))
 
-    def startRename(self, pe):
-        log = self.main.broadcast(f"(playlist->rename) preparing rename")
+    def startRename(self, log, pe):
+        log = log(f"(playlist->rename) preparing rename")
         self.main.vim.autocomplete = [i for i in reversed(pe.lib.name)]
         return VimLike.Parser.String("new name", lambda newname:
             self.main.runAsync(self.renameAsync(log, pe, newname), context=log))
@@ -1289,9 +1289,9 @@ class Playlist(Page):
         pe.lib.name = newname
         pe.lib.share.body.text = newname
         pe.lib.share.draw()
-    async def newElementAsync(self, kindclass):  # TODO: turn into 'addNewToClipboard' and move out of playlist class
+    async def newElementAsync(self, log, kindclass):  # TODO: turn into 'addNewToClipboard' and move out of playlist class
         assert self.current is not None
-        log = self.main.broadcast(f"(playlist->new) creating new element")
+        log = log(f"(playlist->new) creating new element")
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
         uuid = await self.sourcelib.newElement(log, kindclass)
         if uuid is None:
@@ -1322,9 +1322,9 @@ class Playlist(Page):
         return uuid
     def clearClipboard(self):
         while self.popClipboard(): pass
-    async def dumpClipboardAsync(self):
+    async def dumpClipboardAsync(log, self):
         assert self.current is not None
-        log = self.main.broadcast(f"(playlist->dumpClipboard) adding {len(Playlist.clipboard)} elements from clipboard...")
+        log = log(f"(playlist->dumpClipboard) adding {len(Playlist.clipboard)} elements from clipboard...")
         lib = await self.sourcelib.processor.getLibAsync(log, self.current)
         while (uuid := self.popClipboard()):
             await self.sourcelib.processor.addToPlaylist(log, lib, uuid)
@@ -1335,17 +1335,17 @@ class Playlist(Page):
             self.pushClipboard(pe)
         self.scroll.scrollUp()
         self.updateSelected()
-    async def addAnchorToClipboardAsync(self, index, stop):
+    async def addAnchorToClipboardAsync(self, log, index, stop):
         pl = self.current
-        log = self.main.broadcast(f"(playlist->addAllToClipboard) copying anchored elements to clipboard...")
+        log = log(f"(playlist->addAllToClipboard) copying anchored elements to clipboard...")
         while index <= self.scroll.size and (not stop or index < stop.index):
             pe = await self.sourcelib.processor.getPeAsync(log, pl, index)
             if pe is not None:
                 self.pushClipboard(pe)
             index += 1
         self.scroll.draw()
-    async def bumpClipboardAsync(self):
-        log = self.main.broadcast(f"(playlist->bumpClipboard) correcting versions...")
+    async def bumpClipboardAsync(self, log):
+        log = log(f"(playlist->bumpClipboard) correcting versions...")
         async with self.sourcelib.clog.batch(log):
             while (uuid := self.popClipboard()):
                 await self.sourcelib.clog.bump(log, uuid)
@@ -1358,7 +1358,10 @@ class Playlist(Page):
         elif key == 's':
             self.scroll.scrollDown()
             self.updateSelected()
-        elif key == 'd': return self.openSelected()
+        elif key == 'd':
+            if (pe := self.selected) is None: return VimLike.Parser.Error(["err: no element selected!"])
+            if not isinstance(pe.lib.kind, EList): return VimLike.Parser.Error(["err: can only open List elements"])
+            self.main.runAsync(self.pushAsync(pe.lib.uuid))
         elif key == 'a': self.main.runAsync(self.popAsync())
 
 class LibraryPlaylist(Playlist):
@@ -1376,9 +1379,9 @@ class LibraryPlaylist(Playlist):
             'i': ("seek to index", VimLike.Parser.Digit("index to seek", self.seekToId)),
             'f': ("search", VimLike.Parser.String(
                 "targets (compose with spaces) (special ones: \\err, \\lrc, \\uuid[], \\auth[])", lambda s:
-                    self.main.runAsync(self.searchAsync(s)))),
+                    self.main.runAsync(self.searchAsync(self.main.broadcast, s)))),
             'u': ("find by uuid", VimLike.Parser.String(
-                "uuid to search", self.gotoUUID)),
+                "uuid to search", lambda: self.gotoUUID(self.main.broadcast))),
             ' ': ("toggle element on clipboard", lambda:
                 VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
                 self.toggleOnClipboard(self.selected)),
@@ -1388,26 +1391,26 @@ class LibraryPlaylist(Playlist):
             's': ("clipboard options", VimLike.Parser.Choice({
                 'a': ("copy all anchored elements", lambda:
                     VimLike.Parser.Error(["err: no anchor!"]) if self.anchor is None else
-                    self.main.runAsync(self.addAnchorToClipboardAsync(self.anchor, self.selected))),
+                    self.main.runAsync(self.addAnchorToClipboardAsync(self.main.broadcast, self.anchor, self.selected))),
                 'x': ("clear", self.clearClipboard),
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
-                    self.main.runAsync(self.bumpClipboardAsync())))
+                    self.main.runAsync(self.bumpClipboardAsync(self.main.broadcast))))
             })),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
-                    self.main.runAsync(self.clearCache()))
+                    self.main.runAsync(self.clearCache(self.main.broadcast)))
             }))
         })
 
-    def gotoUUID(self, ts):
+    def gotoUUID(self, log, ts):
         try:
             uuid = bytes.fromhex(ts)
         except ValueError:
             return VimLike.Parser.Error([f"invalid uuid string '{ts}'"])
         else:
-            self.main.runAsync(self.gotoUuidAsync(uuid))
-    async def gotoUuidAsync(self, uuid):  # binary search on UUID
-        log = self.main.broadcast(f"(playlist->findUuid) searching for uuid target {uuid.hex()}")
+            self.main.runAsync(self.gotoUuidAsync(log, uuid))
+    async def gotoUuidAsync(self, log, uuid):  # binary search on UUID
+        log = log(f"(playlist->findUuid) searching for uuid target {uuid.hex()}")
         async with self.sourcelib.clog.batch(log):
             tMax = await self.sourcelib.clog.getRows()
         tMin = 0  # newest valid candidate so far (0 if none found yet)
@@ -1494,13 +1497,15 @@ class Main:
                 return VimLike.Parser.Error(["did you mean to type lowercase?"])
             elif key == ' ':
                 self.playback.playpause()
-            elif key == 'v': return VimLike.Parser.Digit("volume level (0..100)", lambda d: self.playback.setVolume(self.broadcast, fix=d))
+            elif key == 'v':
+                return VimLike.Parser.Digit("volume level (0..100)", lambda d:
+                    self.playback.setVolume(self.broadcast, fix=d))
             elif key == '+': self.playback.setVolume(self.broadcast, add=10)
             elif key == '-': self.playback.setVolume(self.broadcast, add=-10)
             elif key == K.LEFT: self.playback.jump(milis=-5000)
             elif key == K.RIGHT: self.playback.jump(milis=5000)
-            elif key == 'j': self.playback.skip(backwards=True)
-            elif key == 'k': self.playback.skip()
+            elif key == 'j': self.playback.skip(self.broadcast, backwards=True)
+            elif key == 'k': self.playback.skip(self.broadcast)
             elif key == 'm':
                 def setMode(m):
                     self.playback.randomseed = None if m == 0 else m
@@ -1515,7 +1520,7 @@ class Main:
             self.broadcast(traceback.format_exc(), error=True)
     def safeBeat(self):
         try:
-            self.playback.beat()
+            self.playback.beat(self.broadcast)
         except Exception as e:
             self.broadcast(traceback.format_exc(), error=True)
 
@@ -1624,7 +1629,7 @@ class KadProcessor:
     async def loadBoxAsync(self, log, listuuid, index, box):
         try:
             if listuuid is None:  # library element
-                async with self.sourcelib.clog.batch(log):  # TODO: beautify caching
+                async with self.sourcelib.clog.batch(log):  # TODO: beautify caching and make it so batching isn't logged
                     size = await self.sourcelib.clog.getRows()
                     #if index > listdata.size:
                     #    raise Exception(f"error: out of bounds (i{index}/{size}) for playlist {listuuid.hex()}")
@@ -1713,7 +1718,6 @@ class KadProcessor:
         async with self.sourcelib.clog.batch(log):  # update element (makes the operation atomic across the library)
             listlib = await self.sourcelib.processor.getLibAsync(log, listuuid)
             listdata, _ = await self.updateCounterTrans(log, listlib)
-            
             firstoffset = listdata.listoffset + (index-1)*EList.BytesPerRow
             nextoffset = firstoffset + EList.BytesPerRow*span
             # TODO: can we bring back safe deletions?

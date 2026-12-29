@@ -129,7 +129,7 @@ class ESong(Element):
             await lib2.updateSync(self.subpath, io.BytesIO(lrc2_ + song2_), offset = 0, truncate=True)
             tracked.modified2 = True
 
-""" Lists are represented by one file:
+""" Lists are represented by one file [n4o]:
 <uuid>.n4o ::
     (local auth, last modification time, number of foreign sessions)
         # local auth is the author id of this replica; may be NoneAuth if it hasn't modified the playlist
@@ -172,7 +172,7 @@ class EList(Element):
         await lib.fileClear(self.n4o)
 
     async def migrateFrom_nao(self, lib, log):
-        """ Lists are represented by one file:
+        """ Lists are represented by one file [nao]:
         <uuid>.nao ::
             [(auth, last modification time)...]
             (local auth, null counter)
@@ -216,7 +216,7 @@ class EList(Element):
         log(f"playlist {self.subpath} of .nao format (deprecated since 10/10/2026) migrated into .n4o format", error=True)
 
     async def migrateFrom_list(self, lib, log):
-        """ Lists are represented by two files:
+        """ Lists are represented by two files [list]:
         <uuid>.list :: auth + [(auth, addition time, element)]
             Stores the auth of the device where this copy is stored (this changes
             from copy to copy),

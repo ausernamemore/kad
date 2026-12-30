@@ -976,7 +976,6 @@ class Playlist(Page):
             # lock to prevent interleaving push, pop, and refresh.
         self.tracked = []  # NOTE: should only be accessed with navlock
         self.current = None
-        self.selected = None
         self.anchor = 0  # 0 means none anchored
 
         self.pageparser = VimLike.Parser.Choice({
@@ -988,8 +987,7 @@ class Playlist(Page):
                 "date cap (find latest older than it)", lambda ts:
                     self.main.runAsync(self.gotoLatestAsync(self.main.broadcast, ts)))),
             ' ': ("toggle element on clipboard", lambda:
-                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
-                self.toggleOnClipboard(self.selected)),
+                self.getSelectedParser(self.toggleOnClipboard)),
             's': ("clipboard options", VimLike.Parser.Choice({
                 'v': ("paste all from clipboard (not in order)", lambda:
                     VimLike.Parser.Confirm(f"confirm (add {len(Playlist.clipboard)} elements)", then=lambda:
@@ -1001,24 +999,23 @@ class Playlist(Page):
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
                     self.main.runAsync(self.bumpClipboardAsync(self.main.broadcast))))
             })),
-            'e': ("element options", lambda:
-                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
+            'e': ("element options", lambda: self.getSelectedParser(lambda pe:
                 VimLike.Parser.Choice({
-                'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.main.broadcast, self.selected)),
+                'n': (f"rename '{pe.lib.name}'", lambda: self.startRename(self.main.broadcast, pe)),
                 'x': ("delete contents from library", lambda:
-                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
+                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda:
                         self.main.runAsync(self.freeAsync(self.main.broadcast, pe)))),
                 'y': ("download from web", lambda:
-                    VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
-                    VimLike.Parser.String("link", lambda link, pe=self.selected:
+                    VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
+                    VimLike.Parser.String("link", lambda link:
                         self.main.runAsync(self.downloadAsync(self.main.broadcast, pe, link)))),
                 'c': ("copy from a local file",
-                    VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
-                    VimLike.Parser.String("raw path", lambda path, pe=self.selected:
+                    VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
+                    VimLike.Parser.String("raw path", lambda path:
                         self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
                 'u': ("show debug information", lambda:
-                    self.main.runAsync(self.inspectAsync(self.main.broadcast, self.selected)))
-            })),
+                    self.main.runAsync(self.inspectAsync(self.main.broadcast, pe)))
+            }))),
             'p': ("playback options", VimLike.Parser.Choice({
                 'p': ("play element (sequential)", lambda:
                     self.main.runAsync(self.playSelectedAsync(self.main.broadcast, False))),
@@ -1047,8 +1044,8 @@ class Playlist(Page):
         index = self.scroll.size - shown
         e = self.sourcelib.processor.getBoxSync(self.main.broadcast, self.current, index)
         return (
-            e.wanchored if self.cursor() <= index <= self.anchor  # cursor is within anchored region
-            else e.wfocused if self.selected and self.selected.index == index and shown == self.scroll.pos
+            e.wanchored if self.cursor() <= index <= self.anchor  # element is within anchored region
+            else e.wfocused if self.cursor() == index  # element is focused
             else e.wnormal)
 
     # Navigation functions
@@ -1097,26 +1094,17 @@ class Playlist(Page):
             self.current = uuid
             self.scroll.size = size
             self.scroll.scrollSet(-1 if index is None else max(-1, self.scroll.size - index))
-            self.updateSelected()
             self.wrapper.swap(self.scroll)
 
     def cursor(self): return self.scroll.size - self.scroll.pos  # pos==-1 means top (dummy) row; returns size+1 if so
-    def updateSelected(self):
-        if self.anchor and self.anchor < self.cursor():
-            self.anchor = 0  # cancel anchoring if scroll goes pass it
-        self.selected = None
-        if self.scroll.onScroll():  # still in scroll -> get next one
-            self.main.runAsync(self.updateSelectedAsync(self.main.broadcast, self.current, self.cursor()))
-        self.scroll.draw()
-    async def updateSelectedAsync(self, log, pl, index):
-        pe = await self.sourcelib.processor.getPeAsync(log, pl, index)
-        if pe is None:
-            raise Exception(f"Couldn't fetch the element i{index} of playlist {pl.hex()}")
-        # focus changed, don't update
-        if pl != self.current: return
-        if index != self.cursor(): return
-        self.selected = pe
-        self.scroll.draw()
+    def getSelectedParser(self, then):
+        if not self.scroll.onScroll(): return VimLike.Parser.Error(["err: no element selected!"])
+        futpe = self.sourcelib.processor.getBoxSync(self.main.broadcast, self.current, self.cursor()).pe
+        if not futpe.done():
+            return VimLike.Parser.Error(["err: element is still loading!"])
+        if futpe.cancelled() or futpe.exception() is not None:
+            return VimLike.Parser.Error(["err: error getting element! check debugger for more info"])
+        return then(futpe.result())
 
     # General functions
     def seekToId(self, index):
@@ -1126,8 +1114,8 @@ class Playlist(Page):
             self.scroll.scrollSet(self.scroll.size - index)
         else:
             return VimLike.Parser.Error(["err: index is out of bounds! tip: use i0 to reach the top"])
-        self.updateSelected()
     async def searchAsync(self, log, words):
+        raise Exception("TODO")
         log = log(f"(playlist->search) searching for target: {words}")
         pl = self.current
         targets = words.lower().split()
@@ -1155,7 +1143,6 @@ class Playlist(Page):
                 break
         else:
             self.scroll.scrollSet(-1)
-            self.updateSelected()
             log(f"No match found!", error=True)
 
     # finds index of newest element strictly less than given date; returns None if none found, pe otherwise
@@ -1324,7 +1311,6 @@ class Playlist(Page):
         else:
             self.pushClipboard(pe)
         self.scroll.scrollUp()
-        self.updateSelected()
     async def addAnchorToClipboardAsync(self, log, index, stop):
         pl = self.current
         log = log(f"(playlist->addAllToClipboard) copying anchored elements to clipboard...")
@@ -1341,20 +1327,16 @@ class Playlist(Page):
 
     def onkey(self, key):
         if key == '.': return self.pageparser
-        elif key == 'w':
-            self.scroll.scrollUp()
-            self.updateSelected()
-        elif key == 's':
-            self.scroll.scrollDown()
-            self.updateSelected()
+        elif key == 'w': self.scroll.scrollUp()
+        elif key == 's': self.scroll.scrollDown()
         elif key == 'd':
-            if (pe := self.selected) is None: return VimLike.Parser.Error(["err: no element selected!"])
-            if not isinstance(pe.lib.kind, EList): return VimLike.Parser.Error(["err: can only open List elements"])
-            self.main.runAsync(self.pushAsync(pe.lib.uuid))
+            return self.getSelectedParser(lambda pe:
+                VimLike.Parser.Error(["err: can only open List elements!"]) if not isinstance(pe.lib.kind, EList) else
+                self.main.runAsync(self.pushAsync(pe.lib.uuid)))
         elif key == 'a': self.main.runAsync(self.popAsync())
         elif key == 'x':
-            if not self.selected: return VimLike.Parser.Error(["err: no element selected!"])
-            self.anchor = self.selected.index
+            if not self.scroll.onScroll(): return VimLike.Parser.Error(["err: no index selected!"])
+            self.anchor = self.cursor()
             self.scroll.draw()
 
 class LibraryPlaylist(Playlist):
@@ -1377,8 +1359,7 @@ class LibraryPlaylist(Playlist):
             'u': ("find by uuid", VimLike.Parser.String(
                 "uuid to search", lambda s: self.gotoUUID(self.main.broadcast, s))),
             ' ': ("toggle element on clipboard", lambda:
-                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
-                self.toggleOnClipboard(self.selected)),
+                self.getSelectedParser(self.toggleOnClipboard)),
             's': ("clipboard options", VimLike.Parser.Choice({
                 'a': ("copy all anchored elements", lambda:
                     VimLike.Parser.Error(["err: no anchor!"]) if not self.anchor else
@@ -1387,24 +1368,23 @@ class LibraryPlaylist(Playlist):
                 'b': ("bump all in clog", VimLike.Parser.Confirm("are you sure? this will reset exclusions!", then=lambda:
                     self.main.runAsync(self.bumpClipboardAsync(self.main.broadcast))))
             })),
-            'e': ("element options", lambda:
-                VimLike.Parser.Error(["err: no element selected!"]) if not self.selected else
+            'e': ("element options", lambda: self.getSelectedParser(lambda pe:
                 VimLike.Parser.Choice({
-                'n': (f"rename '{self.selected.lib.name}'", lambda: self.startRename(self.main.broadcast, self.selected)),
+                'n': (f"rename '{pe.lib.name}'", lambda: self.startRename(self.main.broadcast, pe)),
                 'x': ("delete contents from library", lambda:
-                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda pe=self.selected:
+                    VimLike.Parser.Confirm("confirm global removal? this cannot be undone!", then=lambda:
                         self.main.runAsync(self.freeAsync(self.main.broadcast, pe)))),
                 'y': ("download from web", lambda:
-                    VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
-                    VimLike.Parser.String("link", lambda link, pe=self.selected:
+                    VimLike.Parser.Error(["err: can only download Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
+                    VimLike.Parser.String("link", lambda link:
                         self.main.runAsync(self.downloadAsync(self.main.broadcast, pe, link)))),
                 'c': ("copy from a local file",
-                    VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(self.selected.lib.kind, ESong) else
-                    VimLike.Parser.String("raw path", lambda path, pe=self.selected:
+                    VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
+                    VimLike.Parser.String("raw path", lambda path:
                         self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
                 'u': ("show debug information", lambda:
-                    self.main.runAsync(self.inspectAsync(self.main.broadcast, self.selected)))
-            })),
+                    self.main.runAsync(self.inspectAsync(self.main.broadcast, pe)))
+            }))),
             'l': ("library options", VimLike.Parser.Choice({
                 'r': ("clear library's cache", lambda:
                     self.main.runAsync(self.clearCache(self.main.broadcast)))
@@ -1445,24 +1425,19 @@ class LibraryPlaylist(Playlist):
         # atomic update (no awaits in between) so scroll doesn't get half-states
         self.scroll.size = size
         self.scroll.scrollSet(-1 if index is None else max(-1, self.scroll.size - index))
-        self.updateSelected()
         self.wrapper.swap(self.scroll)
 
     def onkey(self, key):
         if key == '.': return self.pageparser
-        elif key == 'w':
-            self.scroll.scrollUp()
-            self.updateSelected()
-        elif key == 's':
-            self.scroll.scrollDown()
-            self.updateSelected()
+        elif key == 'w': self.scroll.scrollUp()
+        elif key == 's': self.scroll.scrollDown()
         elif key == 'd':
-            if (pe := self.selected) is None: return VimLike.Parser.Error(["err: no element selected!"])
-            if not isinstance(pe.lib.kind, EList): return VimLike.Parser.Error(["err: can only open List elements"])
-            self.main.runAsync(self.main.newWindow(Playlist(self.main, self.sourcelib)).pushAsync(pe.lib.uuid))
+            return self.getSelectedParser(lambda pe:
+                VimLike.Parser.Error(["err: can only open List elements!"]) if not isinstance(pe.lib.kind, EList) else
+                self.main.runAsync(self.main.newWindow(Playlist(self.main, self.sourcelib)).pushAsync(pe.lib.uuid)))
         elif key == 'x':
-            if not self.selected: return VimLike.Parser.Error(["err: no element selected!"])
-            self.anchor = self.selected.index
+            if not self.scroll.onScroll(): return VimLike.Parser.Error(["err: no index selected!"])
+            self.anchor = self.cursor()
             self.scroll.draw()
 
 

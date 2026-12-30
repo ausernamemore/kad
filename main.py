@@ -1115,17 +1115,16 @@ class Playlist(Page):
         else:
             return VimLike.Parser.Error(["err: index is out of bounds! tip: use i0 to reach the top"])
     async def searchAsync(self, log, words):
-        raise Exception("TODO")
         log = log(f"(playlist->search) searching for target: {words}")
         pl = self.current
         targets = words.lower().split()
         for index in range(self.cursor() - 1, 0, -1):
             self.scroll.scrollDown()
-            await asyncio.gather(
-                asyncio.sleep(0.001),  # sleep 1ms between elements to allow screen to respond
-                self.updateSelectedAsync(log, pl, index))
-            pe = self.selected
-            if not pe or pe.index != index: break  # search aborted
+            _, pe = await asyncio.gather(
+                asyncio.sleep(0.001),  # sleep 1ms between elements to allow screen to respond (and allow user to abort)
+                self.sourcelib.processor.getBoxSync(log, pl, index).pe)
+            if not pe: continue  # error loading element -> skip and keep searching
+            if self.cursor() != index: break  # search aborted (scroll modified externally)
 
             name = pe.lib.name.lower().replace(' ', '') if hasattr(pe.lib, 'name') else ""
             for target in targets:

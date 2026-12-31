@@ -1130,7 +1130,7 @@ class Playlist(Page):
             self.scroll.scrollDown()
             _, pe = await asyncio.gather(
                 asyncio.sleep(0.001),  # sleep 1ms between elements to allow screen to respond (and allow user to abort)
-                self.sourcelib.processor.getBoxSync(log, pl, index).pe)
+                self.sourcelib.processor.getPeAsync(log, pl, index))
             if self.cursor() != index: break  # search aborted (scroll modified externally)
 
             name = pe.lib.name.lower().replace(' ', '') if hasattr(pe.lib, 'name') else ""
@@ -1283,15 +1283,14 @@ class Playlist(Page):
             uuid = Playlist.clipboard.pop()
         else:
             Playlist.clipboard.remove(uuid)
+        # NOTE: we need to check the raw future because (unlike pushClipboard) we don't have a PE, so it may not be loaded
         k = str(uuid) + "::lib"
         if k in self.sourcelib.processor.cachedict:
-            try:
-                i = self.sourcelib.processor.cachedict[k].result()
-            except asyncio.InvalidStateError:
-                pass
-            else:
-                i.share.body.sid = i.sid
-                i.share.draw()
+            futi = self.sourcelib.processor.cachedict.get(k, None)
+            if futi and futi.done() and not futi.cancelled() and futi.exception() is None:
+                lib = self.sourcelib.processor.cachedict[k].result()
+                lib.share.body.sid = lib.sid  # reset sid so it's no longer highlighted
+                lib.share.draw()
         return uuid
     def clearClipboard(self):
         while self.popClipboard(): pass
@@ -1622,11 +1621,11 @@ class KadProcessor:
                     offset = (index-1)*Clog.BytesPerRow
                     row = await self.sourcelib.readAt('clog', offset, Clog.BytesPerRow)
                     uuid = row[:Clog.NonceOffset]
-                lib = await self.sourcelib.processor.getLibAsync(log, uuid)
-                box.pe.set_result(SimpleNamespace(index=index, lib=lib))
+                lib = await self.getLibAsync(log, uuid)
                 textl = " " + str(index).rjust(len(str(size))) + "  "
                 textr = " " + lib.uuid.hex() + " "
-                box.wbase.swap(
+                pe = SimpleNamespace(index=index, lib=lib)
+                widget = (
                     lib.share.fork()
                     .addFixedLeft(len(textl), Text(textl, "PE:Other"))
                     .addFixedRight(len(textr), Text(textr, "PE:Other")))
@@ -1642,16 +1641,20 @@ class KadProcessor:
                 date = BtI(rowb[EList.RowDateOffset:])
                 isOwned = "*" if auth == listdata.listauth else " "
                 lib = await self.getLibAsync(log, uuid)
-                box.pe.set_result(SimpleNamespace(date=date, lib=lib, rowb=rowb, auth=auth, index=index))
+                pe = SimpleNamespace(date=date, lib=lib, rowb=rowb, auth=auth, index=index)
                 textl = " " + str(index).rjust(len(str(listdata.size))) + ".  "
                 textr = " " + dateHuman(date) + f" by {isOwned}{auth.hex()} "
-                box.wbase.swap(
+                widget = (
                     lib.share.fork()
                     .addFixedLeft(len(textl), Text(textl, "PE:Other"))
                     .addFixedRight(len(textr), Text(textr, "PE:Other")))
         except Exception as e:
             box.pe.set_exception(e)
             box.wbase.swap(Text(str(box.pe.exception()), sid="PE:Error"))
+        else:  # everything okay -> set result
+            box.pe.set_result(pe)
+            box.wbase.swap(widget)
+
     def getBoxSync(self, log, listuuid, index):
         if index < 1: raise Exception("Element must be at least 1")
         k = "inspector" if listuuid is None else str(listuuid) + "::elements"

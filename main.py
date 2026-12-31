@@ -133,7 +133,7 @@ class Playback:
 
         if self.player.get_state() == self.vlc.State.Playing:
             for page in self.main.listPagesSync(Lyrics):
-                page.lrcstep(elapsed)
+                page.lrcstep(self.metadata.song, elapsed)
 
         if self.player.get_state() == self.vlc.State.Ended:  # music finished
             self.skip(log, history=True)
@@ -819,8 +819,8 @@ class Lyrics(Page):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
 
-    def lrcstep(self, elapsed):
-        if self.onSync or not self.current.lrcs: return  # auto-scrolling doesn't apply
+    def lrcstep(self, lib, elapsed):
+        if self.onSync or self.current.lib != lib or not self.current.lrcs: return  # auto-scrolling doesn't apply
         if self.synced >= len(self.current.lrcs) or self.current.lrcs[self.synced].ts > elapsed:  # we are ahead of the song -> reset
             self.synced = -1
         while (self.synced+1 < len(self.current.lrcs)) and (self.current.lrcs[self.synced+1].ts <= elapsed):
@@ -1018,6 +1018,10 @@ class Playlist(Page):
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
                     VimLike.Parser.String("raw path", lambda path:
                         self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
+                'l': ("open lyrics", lambda:
+                    VimLike.Parser.Error(["err: can only show Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
+                    self.main.runAsync(self.main.newWindow(Lyrics(self.main))
+                        .refreshAsync(self.main.broadcast, lib=pe.lib))),
                 'u': ("show debug information", lambda:
                     self.main.runAsync(self.inspectAsync(self.main.broadcast, pe)))
             }))),
@@ -1378,6 +1382,10 @@ class LibraryPlaylist(Playlist):
                     VimLike.Parser.Error(["err: can only clone Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
                     VimLike.Parser.String("raw path", lambda path:
                         self.main.runAsync(self.cloneAsync(self.main.broadcast, pe, path)))),
+                'l': ("open lyrics", lambda:
+                    VimLike.Parser.Error(["err: can only show Song elements!"]) if not isinstance(pe.lib.kind, ESong) else
+                    self.main.runAsync(self.main.newWindow(Lyrics(self.main))
+                        .refreshAsync(self.main.broadcast, lib=pe.lib))),
                 'u': ("show debug information", lambda:
                     self.main.runAsync(self.inspectAsync(self.main.broadcast, pe)))
             }))),
@@ -1688,7 +1696,7 @@ class KadProcessor:
             self.cachedict.pop(str(listlib.uuid) + "::elements", None)
             log(f"rearrange required; invalidated cached elements too")
         for page in self.main.listPagesSync(Playlist):
-            if Playlist.current is not listlib.uuid: continue
+            if page.current is not listlib.uuid: continue
             self.main.runAsync(page.refreshAsync(log), context=log)
 
     async def updateCounterTrans(self, log, listlib):  # this must be called in a transaction to make sure playlists aren't mutually modified

@@ -1667,7 +1667,10 @@ class KadProcessor:
             self.main.runAsync(self.loadBoxAsync(log, listuuid, index, box), context=log)
             self.cachedict[k][index] = box
         return self.cachedict[k][index]
-    async def getPeAsync(self, log, listuuid, index):  # returns {date: Int, lib: LibElement, auth: Bytes, rowb: Bytes, index: Int} or None if not present. if listuuid is None, the element is searched in the library instead
+    async def getPeAsync(self, log, listuuid, index):
+        # returns {date: Int, lib: LibElement, auth: Bytes, rowb: Bytes, index: Int} for Playlists
+        # and {lib: LibElement, index: Int} for Clog (when listuuid is None)
+        # Can raise if element is not found or playlist/clog is invalid
         return await self.getBoxSync(log, listuuid, index).pe
 
     def invalidate(self, log, listlib, rearrange=False):

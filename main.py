@@ -336,6 +336,7 @@ class MergeWindow(Page):
                     .refreshAsync(self.main.broadcast(f"inspecting {self.lib2.displayName}..."))))
         })
         self.mergevectors = set()  # contains all approved actions by user
+        self.difflist = []  # contains all actions in display the scroll will fetch from
 
     async def mergeVersion(self, getlog, uuid, tracked):
         # Update clog

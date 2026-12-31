@@ -132,9 +132,8 @@ class Playback:
         self.timeTotal.draw()
 
         if self.player.get_state() == self.vlc.State.Playing:
-            for i in self.main.pager.pages:
-                if isinstance(i.page, Lyrics):
-                    i.page.lrcstep(elapsed)
+            for page in self.main.listPagesSync(Lyrics):
+                page.lrcstep(elapsed)
 
         if self.player.get_state() == self.vlc.State.Ended:  # music finished
             self.skip(log, history=True)
@@ -208,7 +207,8 @@ class Playback:
         self.box.title = song.name
         self.box.draw()
         self.wrapper.swap(self.box)
-        self.main.refreshSync(log, Lyrics)
+        for page in self.main.listPagesSync(Lyrics):  # update synced Lyrics tabs
+            self.main.runAsync(page.refreshAsync(log, lib=song), context=log)
         return True  # success!
 
     def playpause(self):
@@ -748,7 +748,6 @@ class Lyrics(Page):
             'k': ("toggle solfeo", lambda:
                 self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->solfeo)"), solfeo=not self.current.solfeo)))
         })
-        self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc) started lyrics tab")))
 
     def getSourceParser(self, then):
         if (lib := self.current.lib) is None:
@@ -759,7 +758,8 @@ class Lyrics(Page):
         log = log(f"(lrc->remove) deleting lyric source")
         await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
         await self.main.mainlib.fileClear(lib.kind.flrc)
-        self.main.refreshSync(log, Lyrics)
+        for page in self.main.listPagesSync(Lyrics):
+            self.main.runAsync(page.refreshAsync(log), context=log)
 
     def searchLRC(self, log, searchterm):
         log = log("(searchLRC) fetching online lyrics...")
@@ -807,7 +807,8 @@ class Lyrics(Page):
         raw = entry.lrc if entry.synced else "".join(f"[00:00.00] {line}\n" for line in entry.lrc.splitlines())
         await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
         await self.main.mainlib.updateSync(lib.kind.flrc, io.BytesIO(raw.encode('utf-8')), offset = 0, truncate=True)
-        self.main.refreshSync(log, Lyrics)
+        for page in self.main.listPagesSync(Lyrics):
+            self.main.runAsync(page.refreshAsync(log), context=log)
 
     async def openOnEditorAsync(self, log, lib, rp):
         log = log(f"(lrc->openOnEditor) opening lyrics through '{EDITOR}'")
@@ -828,10 +829,10 @@ class Lyrics(Page):
             if time.time() - Lyrics.MAXCOOLDOWN > self.navcooldown:  # if on cooldown, don't snap
                 self.scroll.scrollSet(self.synced)
 
-    async def refreshAsync(self, log, key=None, solfeo=None):  # lookup LRC file and parse it if it has changed
+    async def refreshAsync(self, log, key=None, solfeo=None, lib=None):  # lookup LRC file and parse it
         newone = SimpleNamespace(
             key=self.current.key if key is None else key%12,
-            lib=None if self.main.playback.metadata is None else self.main.playback.metadata.song,
+            lib=self.current.lib if lib is None else lib,
             solfeo=self.current.solfeo if solfeo is None else solfeo,
             lrcs=[])
 
@@ -893,7 +894,9 @@ class Lyrics(Page):
 
         oldpos = self.scroll.pos
         # atomic update (no await) so scroll doesn't get half-states
-        self.widget.title = "LRC" + ("" if newone.key == 0 else f" (key at {newone.key-12})") + ("" if newone.lrcs else " (no source)")
+        self.widget.title = (
+            "LRC" + ("" if newone.key == 0 else f" (key at {newone.key-12})")
+            + ": " + (newone.lib.name if newone.lib else "no source"))
         self.widget.draw()
         self.current = newone
         self.navcooldown = 0
@@ -1044,7 +1047,8 @@ class Playlist(Page):
     async def clearCache(self, log):  # clear cache
         self.sourcelib.processor.cachedict.clear()
         log = log(f"(playlist->clearCache) cache cleared")
-        self.main.refreshSync(log, Playlist)
+        for page in self.main.listPagesSync(Playlist):
+            self.main.runAsync(page.refreshAsync(log), context=log)
 
     # Navigation functions
     async def pushHome(self):
@@ -1448,7 +1452,8 @@ class Main:
                     .pushAsync(self.playback.metadata.playdata[0], self.playback.metadata.playdata[1]))
                 if self.playback.metadata else None),
             'l': ("lyrics window", lambda:
-                self.newWindow(Lyrics(self)) and None),
+                self.runAsync(self.newWindow(Lyrics(self))
+                    .refreshAsync(self.broadcast, lib=self.playback.metadata and self.playback.metadata.song))),
             'n': ("start networking service", lambda:
                 VimLike.Parser.Confirm("start service?", then=lambda: self.runAsync(Networking.GoOnlineAsync(self)))
                 if Networking.Server is None else VimLike.Parser.Error(["err: service is already running!"])),
@@ -1469,10 +1474,9 @@ class Main:
                 if callback: callback()
         self.async_loop.create_task(runtask())
 
-    def refreshSync(self, log, t):
+    def listPagesSync(self, t):
         for i in self.pager.pages:
-            if isinstance(i.page, t):
-                self.runAsync(i.page.refreshAsync(log), context=log)
+            if isinstance(i.page, t): yield i.page
 
     def onkey(self, key):
         if self.pager.onkeyIsNormal(key, self.pager.active().page.onQuit):
@@ -1683,7 +1687,9 @@ class KadProcessor:
         if rearrange:
             self.cachedict.pop(str(listlib.uuid) + "::elements", None)
             log(f"rearrange required; invalidated cached elements too")
-        self.main.refreshSync(log, Playlist)  # TODO: update only relevant playlist (listlib)!
+        for page in self.main.listPagesSync(Playlist):
+            if Playlist.current is not listlib.uuid: continue
+            self.main.runAsync(page.refreshAsync(log), context=log)
 
     async def updateCounterTrans(self, log, listlib):  # this must be called in a transaction to make sure playlists aren't mutually modified
         log = log(f"(lib->updateCounterTrans) updating counter of playlist {listlib.uuid.hex()}")

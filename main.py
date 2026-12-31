@@ -687,10 +687,8 @@ class Lyrics(Page):
             return Lyrics.Pattern.sub(shift, line)
         return line
 
-    def beginsync(self, log):
-        if (lib := self.current.lib) is None:
-            return VimLike.Parser.Error(["err: no active source!"])
-        if not self.current.lrcs:
+    def beginsync(self, log, lib):
+        if not self.current.lrcs:  # TODO: avoid using self.current past the getSourceParser stage
             return VimLike.Parser.Error(["err: no lyrics to sync!"])
         if self.onSync:
             self.onSync.hook.fail(Exception("LRC sync aborted; no changes made!"))  # cancel current sync
@@ -737,19 +735,27 @@ class Lyrics(Page):
                 self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->keyDown)"), key=self.current.key-1))),
             'b': ("search for lyrics online (provided by lrclib.net)",
                 VimLike.Parser.String("search query", lambda s: self.searchLRC(self.main.broadcast, s))),
-            'x': ("delete these lyrics",
+            'x': ("delete these lyrics", lambda: self.getSourceParser(lambda lib:
                 VimLike.Parser.Confirm("confirm removal? this cannot be undone!", then=lambda:
-                    self.main.runAsync(self.removeLRCAsync(self.main.broadcast)))),
-            'e': ("edit on text editor", lambda: self.openOnEditor(self.main.broadcast)),
-            's': ("sync lyrics to song", lambda: self.beginsync(self.main.broadcast)),
+                    self.main.runAsync(self.removeLRCAsync(self.main.broadcast, lib))))),
+            'e': ("edit on text editor", lambda: self.getSourceParser(lambda lib:
+                VimLike.Parser.Error(["err: can only edit lyrics on a local library!"])
+                    if (rp := self.main.mainlib.realpath(lib.kind.flrc)) is None else
+                self.main.runAsync(self.openOnEditorAsync(self.main.broadcast, lib, rp)))),
+            's': ("sync lyrics to song", lambda: self.getSourceParser(lambda lib:
+                self.beginsync(self.main.broadcast, lib))),
             'k': ("toggle solfeo", lambda:
                 self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc->solfeo)"), solfeo=not self.current.solfeo)))
         })
         self.main.runAsync(self.refreshAsync(self.main.broadcast("(lrc) started lyrics tab")))
 
-    async def removeLRCAsync(self, log):
+    def getSourceParser(self, then):
+        if (lib := self.current.lib) is None:
+            return VimLike.Parser.Error(["err: no active source!"])
+        return then(lib)
+
+    async def removeLRCAsync(self, log, lib):
         log = log(f"(lrc->remove) deleting lyric source")
-        if (lib := self.current.lib) is None: return  # no song playing
         await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
         await self.main.mainlib.fileClear(lib.kind.flrc)
         self.main.refreshSync(log, Lyrics)
@@ -757,7 +763,10 @@ class Lyrics(Page):
     def searchLRC(self, log, searchterm):
         log = log("(searchLRC) fetching online lyrics...")
         new = self.main.newWindow(Static(self.main, title="Loading...", getparser=lambda entry:
-            VimLike.Parser.Error(["err: no entry selected"]) if entry is None else self.applyLRC(log, entry)))
+            VimLike.Parser.Error(["err: no entry selected"]) if entry is None else
+            self.getSourceParser(lambda lib:
+                VimLike.Parser.Confirm(f"apply to '{lib.name}'? current source will be replaced!", then=lambda:
+                    self.main.runAsync(self.applyLRCAsync(log, lib, entry))))))
         self.main.runAsync(self.collectLRCAsync(log, new, searchterm), context=log)
     async def collectLRCAsync(self, log, new, searchterm):
         try:
@@ -792,32 +801,21 @@ class Lyrics(Page):
         line = self.current.lrcs[shown]
         return line.styled if self.scroll.pos >= shown else line.unreached
 
-    def applyLRC(self, log, entry):
-        if (lib := self.current.lib) is None:
-            return VimLike.Parser.Error(["err: no active source!"])
-        async def helperAsync():
-            logAsync = log("(applyLRC) updating LRC source")
-            raw = entry.lrc if entry.synced else "".join(f"[00:00.00] {line}\n" for line in entry.lrc.splitlines())
-            await lib.kind.songCreateAsync(self.main.mainlib, log=logAsync, lrc=ctime())
-            await self.main.mainlib.updateSync(lib.kind.flrc, io.BytesIO(raw.encode('utf-8')), offset = 0, truncate=True)
-            self.main.refreshSync(logAsync, Lyrics)
-        return VimLike.Parser.Confirm(f"apply source to '{lib.name}'? this will overwrite the current source!", then=lambda:
-            self.main.runAsync(helperAsync(), context=log))
+    async def applyLRCAsync(self, log, lib, entry):
+        log = log("(applyLRC) updating LRC source")
+        raw = entry.lrc if entry.synced else "".join(f"[00:00.00] {line}\n" for line in entry.lrc.splitlines())
+        await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
+        await self.main.mainlib.updateSync(lib.kind.flrc, io.BytesIO(raw.encode('utf-8')), offset = 0, truncate=True)
+        self.main.refreshSync(log, Lyrics)
 
-    def openOnEditor(self, log):
-        if (lib := self.current.lib) is None:
-            return VimLike.Parser.Error(["err: no active source!"])
-        if (rp := self.main.mainlib.realpath(lib.kind.flrc)) is None:
-            return VimLike.Parser.Error(["err: can only edit lyrics on a local library!"])
+    async def openOnEditorAsync(self, log, lib, rp):
         log = log(f"(lrc->openOnEditor) opening lyrics through '{EDITOR}'")
-        async def helperAsync():
-            await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
-            await asyncio.create_subprocess_exec(
-                EDITOR, rp,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
-        self.main.runAsync(helperAsync(), context=log)
+        await lib.kind.songCreateAsync(self.main.mainlib, log=log, lrc=ctime())
+        await asyncio.create_subprocess_exec(
+            EDITOR, rp,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
 
     def lrcstep(self, elapsed):
         if self.onSync or not self.current.lrcs: return  # auto-scrolling doesn't apply
@@ -839,7 +837,7 @@ class Lyrics(Page):
         if (newone.lib is None) or not await self.main.mainlib.fileExists(newone.lib.kind.flrc):  # no lyrics to fetch
             log(f"no LRC source found", error=True)
         else:  # -> fetch and process lyrics
-            logLRC = log(f"(lrc) reloading lyrics for song '{newone.lib.name}'...")
+            log = log(f"(lrc) reloading lyrics for song '{newone.lib.name}'...")
             buff = b''
             async with self.main.mainlib.readstream(newone.lib.kind.flrc) as lrcfileReader:
                 while (chunk := await lrcfileReader(LibObj.CHUNKSIZE)):
@@ -856,7 +854,7 @@ class Lyrics(Page):
                     elif 'other' in tag: style = Lyrics.STYLE_OTHER
                     elif 'text' in tag: style = Lyrics.STYLE_NORMAL
                     else:
-                        logLRC(f"ignored unknown tag '{tag}' in LRC source", error=True)
+                        log(f"ignored unknown tag '{tag}' in LRC source", error=True)
                         style = Lyrics.STYLE_NORMAL
                     if not i[9:10] == ">": continue
                     ly = i[10:]

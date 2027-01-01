@@ -90,6 +90,12 @@ The first tab, the **Debugger**, is a log of everything the player is doing. It 
 
 ## Everyday tasks
 
+### Find things
+
+Press `.` then `f` and type part of a song's name. Separate several words with spaces to search for all of them. Prefix a word with `!` to exclude it. You can also search for songs with missing audio (`\err`) or songs that already have lyrics (`\lrc`). `.` `d` jumps to a specific date, and `.` `i` jumps to a position number (use `i` `0` to jump back to the top of the playlist).
+
+For advanced users, it is also possible to search by uuid (`\uuid`) or by author (`\auth`). Authorship distinguishes different devices on a common playlist. These are always shown next to the titles, on the right of the display.
+
 ### Add songs and playlists
 
 In a playlist, press `.` then `+`, then `s` for a new song or `l` for a new playlist. New entries start empty. Give them a name with `.` `e` `n`, then attach audio:
@@ -99,14 +105,19 @@ In a playlist, press `.` then `+`, then `s` for a new song or `l` for a new play
 
 ### Move songs between playlists
 
-1. Press `.` `Space` on each song you want to copy. Selected songs are highlighted.
+1. Press `.` `Space` on each song you want to copy. Copied songs are highlighted.
 2. Open the destination playlist and press `.` `s` `v` to paste them there.
 
-Handy extras under `.` `s`: `x` clears your selection, and both `a` and `s` select everything below your cursor, with the latter stopping if it finds an element already selected (useful to select ranges).
+You can type `.` `s`: `x` to clear the clipboard
 
-### Find things
+### Modify playlists
 
-Press `.` then `f` and type part of a song's name. Separate several words with spaces to search for all of them. Prefix a word with `!` to exclude it. You can also search for songs with missing audio (`\err`) or songs that already have lyrics (`\lrc`). `.` `d` jumps to when something was added, and `.` `i` jumps to a position number (use `i` `0` to jump back to the top of the playlist).
+Press `x` to start a range selection, then scroll down to extend the range as needed.
+- Press `.` `-` and confirm to remove the marked range from the playlist.
+- Or press `.` `s` `a` to add everything in the range to the clipboard.
+- If you want to cancel the range, simply scroll upwards past the start of it.
+
+You can also extend ranges by searching (`.` `f`) or by jumping to an index (`.` `i`), always below the start of the range.
 
 ### Use lyrics
 
@@ -114,7 +125,7 @@ Open the lyrics tab with `W` then `l` while a song is playing.
 
 - If the song has timed lyrics, the current line follows the music. Scroll with `w` / `s`, and press `d` to jump the song to the selected line.
 - No lyrics yet? Press `.` then `b` to search online, pick a result and confirm.
-- Prefer to write your own? Press `.` `e` to open them in your text editor.
+- Want to edit or write them yourself? Press `.` `e` to open them in your text editor.
 - **Transpose chords:** `.` `+` and `.` `-` shift the key. `.` `k` switches between letter chords and solfeo.
 - **Time the lyrics yourself:** play the song, press `.` `s`, then press Enter as each line begins. Annotations like verse and chorus labels are carried through automatically. After the last line, press Enter once more and confirm to save. Nothing is saved until you confirm, and starting over simply cancels the old attempt.
 
